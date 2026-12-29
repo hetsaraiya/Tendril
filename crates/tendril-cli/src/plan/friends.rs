@@ -4,13 +4,33 @@ use super::PlanArgs;
 use anyhow::{ensure, Context, Result};
 use tendril_core::{
     planner::shared::{fit_hint, partition, workload, Share},
-    units::parse_tokens,
+    units::{fmt_ms, parse_tokens},
     Bytes,
 };
 use tendril_engines::{
     engines::llamacpp::{LlamaCpp, WeightCache},
     Engine, ModelRequest,
 };
+
+/// Payload time at line rate. All members share the same host uplink.
+/// It excludes protocol overhead, round trips, member downloads and engine startup.
+#[derive(serde::Serialize)]
+struct HostUpload {
+    mbps: std::num::NonZeroU32,
+    cold_weight_s: f64,
+    prepared_weight_s: f64,
+}
+
+impl HostUpload {
+    fn estimate(mbps: std::num::NonZeroU32, remote: Bytes, eligible: Bytes) -> Self {
+        let per_second = f64::from(mbps.get()) * 125_000.;
+        Self {
+            mbps,
+            cold_weight_s: remote.0 as f64 / per_second,
+            prepared_weight_s: (remote - eligible).0 as f64 / per_second,
+        }
+    }
+}
 
 pub(super) fn preview(a: PlanArgs) -> Result<()> {
     let nodes = a.cluster.build()?.nodes;
@@ -70,6 +90,10 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         }
     };
     let prefetch: Bytes = shares.iter().map(eligible).sum();
+    let upload = a
+        .upload_mbps
+        .filter(|_| fits)
+        .map(|rate| HostUpload::estimate(rate, transfer, prefetch));
     if a.json {
         let stages: Vec<_> = shares
             .iter()
@@ -84,12 +108,15 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
                 })
             })
             .collect();
-        let result = serde_json::json!({
+        let mut result = serde_json::json!({
             "model": resolved.id, "layers": spec.num_layers, "weight_bytes": spec.bytes.total(),
             "context": context, "concurrency": slots, "projector_bytes": projector,
             "remote_weight_bytes": transfer, "prefetch_eligible_bytes": prefetch, "wan": a.wan,
             "fits": fits, "stages": stages, "hint": hint,
         });
+        if let Some(estimate) = upload {
+            result["host_upload"] = serde_json::to_value(estimate)?;
+        }
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(());
     }
@@ -147,7 +174,43 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         } else {
             println!("The host sends these weights to members on the first load.");
         }
+        if let Some(u) = upload {
+            println!(
+                "At {} Mbit/s shared upload, empty member caches need about {} of weight transfer.",
+                u.mbps,
+                fmt_ms(1_000. * u.cold_weight_s),
+            );
+            if prefetch > Bytes::ZERO {
+                println!(
+                    "With eligible weights prepared, that falls to about {}.",
+                    fmt_ms(1_000. * u.prepared_weight_s),
+                );
+            }
+            println!("These times exclude network overhead, member downloads and engine startup.");
+        }
     }
     println!("The live group checks each machine's available memory before loading.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_upload_uses_both_workers_and_decimal_megabits() {
+        let rate = std::num::NonZeroU32::new(40).unwrap();
+        let remote = Bytes(25_344_296_768);
+        let cold = HostUpload::estimate(rate, remote, Bytes::ZERO);
+        assert_eq!(cold.cold_weight_s, cold.prepared_weight_s);
+        assert_eq!(cold.cold_weight_s, 5_068.859_353_6);
+        let stock = HostUpload::estimate(rate, remote, Bytes(24_820_572_160));
+        let wan = HostUpload::estimate(rate, remote, Bytes(25_322_577_920));
+        assert_eq!(stock.prepared_weight_s, 104.744_921_6);
+        assert_eq!(wan.prepared_weight_s, 4.343_769_6);
+        assert_eq!(
+            HostUpload::estimate(rate, remote, remote).prepared_weight_s,
+            0.
+        );
+    }
 }

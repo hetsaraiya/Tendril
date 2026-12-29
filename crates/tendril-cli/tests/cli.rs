@@ -89,6 +89,7 @@ fn shared_preview_uses_every_machine_and_the_hosts_budget() {
     ]);
     assert!(ok, "{out}");
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert!(v.get("host_upload").is_none());
     assert_eq!(v["fits"], true);
     assert_eq!(v["concurrency"], 3);
     let stages = v["stages"].as_array().unwrap();
@@ -97,4 +98,51 @@ fn shared_preview_uses_every_machine_and_the_hosts_budget() {
     assert_eq!(stages[2]["memory_free"], 8_u64 << 30);
     assert_eq!(stages[2]["serves_api"], true);
     assert_eq!(stages[2]["layers"][1], v["layers"]);
+
+    let (ok, out) = tendril(&[
+        "plan",
+        &file,
+        "--offline",
+        "--friends",
+        "--cluster",
+        cluster,
+        "--upload-mbps",
+        "40",
+        "--json",
+    ]);
+    assert!(ok, "{out}");
+    let mut measured: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let estimate = measured
+        .as_object_mut()
+        .unwrap()
+        .remove("host_upload")
+        .unwrap();
+    assert_eq!(
+        measured, v,
+        "upload estimates must preserve the chosen partition"
+    );
+    let remote = v["remote_weight_bytes"].as_u64().unwrap();
+    let eligible = v["prefetch_eligible_bytes"].as_u64().unwrap();
+    assert_eq!(estimate["mbps"], 40);
+    for (field, bytes) in [
+        ("cold_weight_s", remote),
+        ("prepared_weight_s", remote - eligible),
+    ] {
+        let seconds = estimate[field].as_f64().unwrap();
+        assert!((seconds * 5_000_000. - bytes as f64).abs() < 0.01);
+    }
+}
+
+#[test]
+fn upload_estimates_need_a_positive_rate_and_a_shared_plan() {
+    for options in [
+        vec!["--upload-mbps", "40"],
+        vec!["--friends", "--upload-mbps", "0"],
+        vec!["--friends", "--upload-mbps=-1"],
+    ] {
+        let mut args = vec!["plan", "test.gguf", "--offline"];
+        args.extend(options);
+        let (ok, out) = tendril(&args);
+        assert!(!ok && out.contains("--upload-mbps"), "{out}");
+    }
 }

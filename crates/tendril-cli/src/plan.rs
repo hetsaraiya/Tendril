@@ -23,6 +23,9 @@ pub struct PlanArgs {
     /// Estimate direct member downloads for a host using serve --friends --wan.
     #[arg(long, requires = "friends")]
     pub wan: bool,
+    /// Estimate weight transfer time at the host's shared upload rate in whole Mbit/s.
+    #[arg(long, requires = "friends", value_name = "MBIT_PER_SEC")]
+    pub upload_mbps: Option<std::num::NonZeroU32>,
     /// Skip the GGUF's optional vision projector to save memory.
     #[arg(long, requires = "friends")]
     pub text_only: bool,

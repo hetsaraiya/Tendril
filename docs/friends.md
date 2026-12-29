@@ -200,6 +200,28 @@ leave 21.72 MB of weights for the host to send. Transfer overhead and actual cac
 determine the real saving. Direct downloads can take longer on fast local
 links and for models with few eligible tensors, so each member opts in.
 
+### Estimate transfer time on a home connection
+
+Give the host's total upload speed in whole Mbit/s. Both friends share
+that connection. For the pinned Bolt model above, try the same plan
+with and without `--wan`.
+
+```bash
+tendril plan --friends --cluster examples/friends.toml --text-only --upload-mbps 40 "$model"
+tendril plan --friends --cluster examples/friends.toml --text-only --upload-mbps 40 --wan "$model"
+```
+
+At a steady 40 Mbit/s the 25.34 GB assigned to friends would take
+**84.5 minutes** to upload to empty caches. Preparing all eligible
+weights in advance leaves about 105 seconds of weight transfer with
+the stock client or 4.34 seconds with the WAN client. The estimates
+exclude member downloads, transport overhead, round trips and engine
+startup. Allow additional time for the group to become ready.
+
+For a fitting plan, `--json` includes `host_upload.mbps`,
+`host_upload.cold_weight_s` and `host_upload.prepared_weight_s` when
+you supply a rate. The rate does not change the layer assignments.
+
 ### Prepare a slow member before the group meets
 
 Run `tendril plan --friends --cluster examples/friends.toml --explain`
