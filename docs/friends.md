@@ -67,6 +67,18 @@ shared chat slots by default. They are available to any participant.
 Extra requests can queue. The host can start without a model and run
 `tendril load MODEL` to review the real plan before downloading weights.
 
+### Resume a host download
+
+For a large Hugging Face file, include its full 40-character commit
+in the model reference as above. If the host stops during the download,
+repeat the same load with the same cache directory. Tendril checks saved
+32 MiB chunks against local SHA-256 receipts and downloads missing or
+damaged chunks again. Keep the `.part` and `.source` files together.
+Changing revisions or using a moving branch such as `main` starts an
+interrupted file from the beginning. These checks protect partial
+downloads against local corruption. The original bytes still come from
+the configured model repository.
+
 ## How much fits
 
 Copy [the example](../examples/friends.toml) and enter each person's

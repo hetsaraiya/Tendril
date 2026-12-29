@@ -1,7 +1,9 @@
 //! Downloading model files: several HTTP range requests at once per file,
 //! each retried on its own, into a `.part` file renamed when complete.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
+use sha2::{Digest, Sha256};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,11 +45,78 @@ struct Piece {
     len: u64,
 }
 
-/// Where the URL a cached file came from is recorded.
+/// The download journal, replaced with the source URL on completion.
 fn source_path(dest: &Path) -> std::path::PathBuf {
     let mut s = dest.as_os_str().to_owned();
     s.push(".source");
     s.into()
+}
+
+// Never combine ranges from different versions of a moving tag. Only a
+// pinned Hub URL on the configured endpoint qualifies for restart.
+fn pinned(url: &str, endpoint: &str) -> bool {
+    let Some(path) = url.strip_prefix(endpoint).and_then(|s| s.strip_prefix('/')) else {
+        return false;
+    };
+    let mut parts = path.splitn(5, '/');
+    let (Some(owner), Some(repo), Some("resolve"), Some(rev), Some(name)) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    !owner.is_empty()
+        && !repo.is_empty()
+        && rev.len() == 40
+        && rev.bytes().all(|b| b.is_ascii_hexdigit())
+        && !name.is_empty()
+        && !path.contains(['?', '#', '%', '\\'])
+        && !path.split('/').any(|s| matches!(s, "." | ".."))
+}
+
+// The existing .source sidecar contains the URL for a finished download.
+// While a pinned file is incomplete, store one 32-byte digest per chunk
+// here. Torn writes or a stale .part can only cause another range request.
+// Bind a receipt to one exact source, file size and byte interval.
+impl Piece {
+    fn hash(&self, url: &str, size: u64) -> Sha256 {
+        Sha256::new()
+            .chain_update(b"tendril-chunk-v1\0")
+            .chain_update(url.as_bytes())
+            .chain_update(size.to_le_bytes())
+            .chain_update(self.at.to_le_bytes())
+            .chain_update(self.len.to_le_bytes())
+    }
+
+    fn slot(&self) -> SeekFrom {
+        SeekFrom::Start(32 * (self.at / CHUNK))
+    }
+
+    fn complete(&self, source: &mut File, part: &mut File, url: &str, size: u64) -> Result<bool> {
+        if source.seek(self.slot())? + 32 > source.metadata()?.len() {
+            return Ok(false);
+        }
+        let mut expected = [0; 32];
+        source.read_exact(&mut expected)?;
+        if expected == [0; 32] {
+            return Ok(false);
+        }
+        part.seek(SeekFrom::Start(self.at))?;
+        let mut hash = self.hash(url, size);
+        let n = std::io::copy(&mut part.take(self.len), &mut hash)?;
+        Ok(n == self.len && hash.finalize()[..] == expected)
+    }
+}
+
+fn publish(source: &mut File, part: &Path, dest: &Path, url: &str) -> Result<()> {
+    source.set_len(0)?;
+    source.rewind()?;
+    std::fs::rename(part, dest).with_context(|| format!("save {}", dest.display()))?;
+    source.write_all(url.as_bytes())?;
+    Ok(())
 }
 
 /// Download `url` (`size` bytes) to `dest`. A complete file of the right size
@@ -59,15 +128,39 @@ pub fn download_file(
     dest: &Path,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<()> {
-    let source = source_path(dest);
-    let same_source = std::fs::read_to_string(&source).is_ok_and(|s| s == url);
-    if same_source && std::fs::metadata(dest).is_ok_and(|m| m.len() == size && size > 0) {
-        progress(size, size);
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(&source);
+    download_with(url, size, dest, progress, streams(), &hf_endpoint())
+}
+
+fn download_with(
+    url: &str,
+    size: u64,
+    dest: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+    concurrency: usize,
+    endpoint: &str,
+) -> Result<()> {
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    // Serialize retries and concurrent deployments targeting the same path.
+    // Hold the lock through the rename and never unlink the locked file.
+    let mut source = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(source_path(dest))?;
+    source.lock()?;
+    if size > 0
+        && std::fs::metadata(dest).is_ok_and(|m| m.len() == size)
+        && source.metadata()?.len() == url.len() as u64
+    {
+        let mut previous = vec![0; url.len()];
+        source.read_exact(&mut previous)?;
+        if previous == url.as_bytes() {
+            progress(size, size);
+            return Ok(());
+        }
     }
     let client = client_for(url)?;
     let part = dest.with_extension(format!(
@@ -76,6 +169,10 @@ pub fn download_file(
             .map(|e| format!("{}.", e.to_string_lossy()))
             .unwrap_or_default()
     ));
+    let resume = size > CHUNK && pinned(url, endpoint);
+    if !resume || !std::fs::metadata(&part).is_ok_and(|m| m.len() == size) {
+        source.set_len(0)?;
+    }
     if size == 0 {
         // Unknown size: one plain request.
         let mut resp = client
@@ -87,31 +184,40 @@ pub fn download_file(
         let n = std::io::copy(&mut resp, &mut out)?;
         progress(n, n);
         drop(out);
-        std::fs::rename(&part, dest)?;
-        std::fs::write(&source, url)?;
-        return Ok(());
+        return publish(&mut source, &part, dest, url);
     }
+    let mut saved = 0;
+    let mut pieces = Vec::new();
     {
-        let f = std::fs::OpenOptions::new()
+        let mut f = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .write(true)
             .truncate(false)
             .open(&part)?;
         f.set_len(size)?;
+        for at in (0..size).step_by(CHUNK as usize) {
+            let piece = Piece {
+                at,
+                len: CHUNK.min(size - at),
+            };
+            if resume && piece.complete(&mut source, &mut f, url, size)? {
+                saved += piece.len;
+                progress(saved, size);
+            } else {
+                pieces.push(piece);
+            }
+        }
     }
-    let mut pieces = Vec::new();
-    let mut at = 0;
-    while at < size {
-        let n = CHUNK.min(size - at);
-        pieces.push(Piece { at, len: n });
-        at += n;
-    }
+    let source = Mutex::new(source);
+    let n_workers = concurrency.min(pieces.len());
     let queue = Mutex::new(pieces.into_iter());
-    let done = AtomicU64::new(0);
+    let done = AtomicU64::new(saved);
     let failed: Mutex<Option<anyhow::Error>> = Mutex::new(None);
     std::thread::scope(|s| {
         let mut handles = Vec::new();
-        for _ in 0..streams() {
+        for _ in 0..n_workers {
+            let source = &source;
             let (queue, done, failed, client, part) = (&queue, &done, &failed, &client, &part);
             handles.push(s.spawn(move || {
                 let r = (|| -> Result<()> {
@@ -127,11 +233,32 @@ pub fn download_file(
                         let mut tries = 0;
                         loop {
                             let mut got = 0u64;
-                            match fetch_piece(client, url, &p, &mut out, &mut buf, &mut |n| {
-                                got += n;
-                                done.fetch_add(n, Ordering::Relaxed);
-                            }) {
-                                Ok(()) => break,
+                            let mut hash = resume.then(|| p.hash(url, size));
+                            let result = fetch_piece(
+                                client,
+                                url,
+                                size,
+                                &p,
+                                &mut out,
+                                &mut buf,
+                                &mut |bytes| {
+                                    if let Some(hash) = &mut hash {
+                                        hash.update(bytes);
+                                    }
+                                    let n = bytes.len() as u64;
+                                    got += n;
+                                    done.fetch_add(n, Ordering::Relaxed);
+                                },
+                            );
+                            match result {
+                                Ok(()) => {
+                                    if let Some(hash) = hash {
+                                        let mut file = source.lock().unwrap();
+                                        file.seek(p.slot())?;
+                                        file.write_all(&hash.finalize())?;
+                                    }
+                                    break;
+                                }
                                 Err(err) => {
                                     done.fetch_sub(got, Ordering::Relaxed);
                                     let fatal = format!("{err}").contains("access denied");
@@ -161,9 +288,12 @@ pub fn download_file(
     if let Some(e) = failed.into_inner().unwrap() {
         return Err(e);
     }
-    progress(done.load(Ordering::Relaxed), size);
-    std::fs::rename(&part, dest).with_context(|| format!("save {}", dest.display()))?;
-    std::fs::write(&source, url)?;
+    ensure!(
+        done.load(Ordering::Relaxed) == size,
+        "incomplete model download"
+    );
+    publish(&mut source.into_inner().unwrap(), &part, dest, url)?;
+    progress(size, size);
     Ok(())
 }
 
@@ -180,10 +310,11 @@ fn check(status: u16, url: &str, ranged: bool) -> Result<()> {
 fn fetch_piece(
     client: &reqwest::blocking::Client,
     url: &str,
+    size: u64,
     p: &Piece,
     out: &mut std::fs::File,
     buf: &mut [u8],
-    got: &mut dyn FnMut(u64),
+    got: &mut dyn FnMut(&[u8]),
 ) -> Result<()> {
     if p.len == 0 {
         return Ok(());
@@ -195,6 +326,14 @@ fn fetch_piece(
         .send()
         .with_context(|| format!("GET {url}"))?;
     check(resp.status().as_u16(), url, true)?;
+    let expected = format!("bytes {}-{end}/{size}", p.at);
+    ensure!(
+        resp.headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .is_some_and(|v| v == expected.as_str())
+            && resp.content_length().is_none_or(|len| len == p.len),
+        "server returned the wrong byte range"
+    );
     out.seek(SeekFrom::Start(p.at))?;
     let mut at = 0u64;
     while at < p.len {
@@ -205,8 +344,9 @@ fn fetch_piece(
         }
         out.write_all(&buf[..n])?;
         at += n as u64;
-        got(n as u64);
+        got(&buf[..n]);
     }
+    ensure!(resp.read(&mut buf[..1])? == 0, "oversized byte range");
     Ok(())
 }
 
@@ -217,17 +357,23 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
 
-    /// A range server that serves requests concurrently, fails the first
-    /// one, and records how many requests were in flight at once.
-    fn server(file: Arc<Vec<u8>>) -> (String, Arc<AtomicUsize>) {
+    /// Serve one failed request at a predictable point in the transfer.
+    fn server(
+        file: Arc<Vec<u8>>,
+        fail_at: usize,
+        status: u16,
+    ) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}/org/m/resolve/main", l.local_addr().unwrap());
+        let base = format!("http://{}", l.local_addr().unwrap());
         let (active, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let first = Arc::new(AtomicUsize::new(0));
+        let transferred = Arc::new(AtomicUsize::new(0));
+        let bytes = transferred.clone();
         let peak2 = peak.clone();
         std::thread::spawn(move || {
             for s in l.incoming() {
                 let mut s = s.unwrap();
+                let bytes = bytes.clone();
                 let (file, active, peak, first) =
                     (file.clone(), active.clone(), peak2.clone(), first.clone());
                 std::thread::spawn(move || {
@@ -248,17 +394,18 @@ mod tests {
                         }
                     }
                     std::thread::sleep(std::time::Duration::from_millis(30));
-                    if first.fetch_add(1, Ordering::SeqCst) == 0 {
+                    if first.fetch_add(1, Ordering::SeqCst) == fail_at {
                         let _ = write!(
                             s,
-                            "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            "HTTP/1.1 {status} Stopped\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         );
                     } else {
                         let body = &file[range.0..=range.1];
+                        bytes.fetch_add(body.len(), Ordering::SeqCst);
                         let _ = write!(
                             s,
-                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
+                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            range.0, range.1, file.len(), body.len()
                         );
                         let _ = s.write_all(body);
                     }
@@ -266,15 +413,15 @@ mod tests {
                 });
             }
         });
-        (base, peak)
+        (base, peak, transferred)
     }
 
     #[test]
     fn downloads_in_parallel_chunks_and_retries() {
         let big = 70usize << 20;
         let file: Vec<u8> = (0..big + 777).map(|i| (i * 31 % 251) as u8).collect();
-        let (base, peak) = server(Arc::new(file.clone()));
-        let url = format!("{base}/m.gguf");
+        let (base, peak, _) = server(Arc::new(file.clone()), 0, 503);
+        let url = format!("{base}/org/m/resolve/main/m.gguf");
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("org/m.gguf");
         let mut last = 0;
@@ -297,5 +444,119 @@ mod tests {
             &mut |_, _| {},
         );
         assert!(other.is_err());
+    }
+
+    #[test]
+    fn restart_reuses_only_intact_ranges_from_the_same_pin() -> Result<()> {
+        let size = CHUNK * 3;
+        let mut file = vec![0x34; size as usize];
+        file[CHUNK as usize..].fill(0x56);
+        file[2 * CHUNK as usize..].fill(0x78);
+        let data = Arc::new(file);
+        let dir = tempfile::tempdir()?;
+        let pin = "a".repeat(40);
+        let other = "b".repeat(40);
+        for (first, next, damage, needed) in [
+            ("main", "main", false, 3),
+            (&pin[..], &pin[..], false, 1),
+            (&pin[..], &pin[..], true, 2),
+            (&pin[..], &other[..], false, 3),
+        ] {
+            let (base, _, transferred) = server(data.clone(), 2, 403);
+            let dest = dir.path().join("m.gguf");
+            let url = |rev: &str| format!("{base}/org/model/resolve/{rev}/m.gguf");
+            let get = |rev: &str| download_with(&url(rev), size, &dest, &mut |_, _| {}, 1, &base);
+            assert!(get(first)
+                .unwrap_err()
+                .to_string()
+                .contains("access denied"));
+            assert!(!dest.exists());
+            assert_eq!(transferred.swap(0, Ordering::SeqCst) as u64, 2 * CHUNK);
+            if damage {
+                let mut part = File::options()
+                    .write(true)
+                    .open(dest.with_extension("gguf.part"))?;
+                part.seek(SeekFrom::Start(41))?;
+                part.write_all(b"damaged")?;
+            }
+            get(next)?;
+            let retry_bytes = transferred.load(Ordering::SeqCst) as u64;
+            eprintln!(
+                "same={} pinned={} damaged={damage} retry_bytes={retry_bytes}",
+                first == next,
+                first == pin
+            );
+            assert_eq!(retry_bytes, needed * CHUNK);
+            assert_eq!(std::fs::read(&dest)?, *data);
+            assert_eq!(std::fs::read_to_string(source_path(&dest))?, url(next));
+            std::fs::remove_file(dest)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mutable_and_ambiguous_sources_are_never_resumed() {
+        let base = "https://huggingface.co";
+        let root = format!("{base}/o/r/resolve");
+        let rev = "3".repeat(40);
+        assert!(pinned(&format!("{root}/{rev}/sub/model.gguf"), base));
+        for url in [
+            format!("{root}/main/m.gguf"),
+            format!("{root}/{rev}/../main/m.gguf"),
+            format!("{root}/{rev}/m.gguf?rev=main"),
+            format!("{root}/{rev}/%2e%2e/main/m.gguf"),
+            format!("{base}.other/o/r/resolve/{rev}/m.gguf"),
+        ] {
+            assert!(!pinned(&url, base));
+        }
+    }
+
+    #[test]
+    fn simultaneous_loads_of_one_model_share_one_transfer() -> Result<()> {
+        let data = Arc::new(vec![0x5a; 4096]);
+        let (base, _, transferred) = server(data.clone(), usize::MAX, 503);
+        let dir = tempfile::tempdir()?;
+        let dest = dir.path().join("tiny.gguf");
+        let sync = std::sync::Barrier::new(3);
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    sync.wait();
+                    download_file(&base, data.len() as u64, &dest, &mut |_, _| {}).unwrap();
+                });
+            }
+        });
+        assert_eq!(transferred.load(Ordering::SeqCst), data.len());
+        assert_eq!(std::fs::read(dest)?, *data);
+        Ok(())
+    }
+
+    #[test]
+    fn mismatched_range_is_rejected_before_writing() -> Result<()> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/file.gguf", listener.local_addr()?);
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            while req.read_line(&mut line).unwrap() > 0 && !line.trim().is_empty() {
+                line.clear();
+            }
+            write!(s, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-3/6\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").unwrap();
+        });
+        let mut part = tempfile::tempfile()?;
+        let result = fetch_piece(
+            &client_for(&url)?,
+            &url,
+            6,
+            &Piece { at: 0, len: 3 },
+            &mut part,
+            &mut [0; 32],
+            &mut |_| panic!("unexpected progress"),
+        );
+        server.join().unwrap();
+        assert!(result.unwrap_err().to_string().contains("wrong byte range"));
+        assert_eq!(part.metadata()?.len(), 0);
+        Ok(())
     }
 }
