@@ -71,7 +71,7 @@ pub fn fit_hint(
 #[derive(Clone, Copy)]
 struct Cell {
     cost: f64,
-    node: usize,
+    rank: usize,
     start: usize,
 }
 
@@ -99,9 +99,14 @@ pub fn partition(
         projector,
     });
     let full = (1 << n) - 1usize;
+    // The session map uses ephemeral endpoint IDs. Break equal-cost ties
+    // by member name instead, so reconnect order never invalidates a
+    // named worker's cached blocks when the budgets stay the same.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| &nodes[i].name);
     let unset = Cell {
         cost: f64::INFINITY,
-        node: 0,
+        rank: 0,
         start: 0,
     };
     let mut best = vec![vec![unset; layers + 1]; full + 1];
@@ -110,11 +115,12 @@ pub fn partition(
         let used = mask.count_ones() as usize;
         let first = used == 0;
         let last = used == n - 1;
-        for (i, node) in nodes.iter().enumerate() {
-            if mask & (1 << i) != 0 || (i == host) != (if host_last { last } else { first }) {
+        for (rank, &i) in order.iter().enumerate() {
+            if mask & (1 << rank) != 0 || (i == host) != (if host_last { last } else { first }) {
                 continue;
             }
-            let next = mask | (1 << i);
+            let node = &nodes[i];
+            let next = mask | (1 << rank);
             for a in used..=layers - (n - used) {
                 let prefix = best[mask][a].cost;
                 if !prefix.is_finite() {
@@ -133,7 +139,7 @@ pub fn partition(
                     if cost < cell.cost {
                         *cell = Cell {
                             cost,
-                            node: i,
+                            rank,
                             start: a,
                         };
                     }
@@ -144,16 +150,17 @@ pub fn partition(
     let mut result = Vec::with_capacity(n);
     let (mut mask, mut b) = (full, layers);
     while mask != 0 {
-        let Cell { cost, node, start } = best[mask][b];
+        let Cell { cost, rank, start } = best[mask][b];
         if !cost.is_finite() {
             return None;
         }
+        let node = order[rank];
         result.push(Share {
             node,
             layers: (start as u64, b as u64),
             memory: prep.memory(&nodes[node], start, b, start == 0, b == layers),
         });
-        mask ^= 1 << node;
+        mask ^= 1 << rank;
         b = start;
     }
     result.reverse();
@@ -190,6 +197,40 @@ mod tests {
 
     fn work() -> Workload {
         workload(2048, 3)
+    }
+
+    #[test]
+    fn named_workers_keep_cached_ranges_in_every_reconnect_order() {
+        let model = fixture(30);
+        for backend in [Backend::Metal, Backend::Cpu] {
+            let mut original = group();
+            original[0].backend = backend;
+            let mut reference = None;
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let nodes = order.map(|i| original[i].clone());
+                let host = order.iter().position(|&i| i == 0).unwrap();
+                let plan = partition(&model, &nodes, host, &work(), Bytes::ZERO).unwrap();
+                let assignments: Vec<_> = plan
+                    .into_iter()
+                    .map(|s| (nodes[s.node].name.clone(), s.layers, s.memory.weights))
+                    .collect();
+                assert_eq!(
+                    assignments[if backend == Backend::Cpu { 0 } else { 2 }].0,
+                    "Air"
+                );
+                assert_eq!(
+                    &assignments,
+                    reference.get_or_insert_with(|| assignments.clone())
+                );
+            }
+        }
     }
 
     #[test]

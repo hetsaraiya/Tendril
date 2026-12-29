@@ -185,6 +185,9 @@ QUIC sessions terminate on the participants' machines.
   detection, chat returns HTTP 503. On the host run `tendril unload`,
   reconnect the missing participant, then run `tendril load "$model"`
   with the same options. Running requests and the KV cache do not survive.
+  Reuse the same participant names. With unchanged inputs, the planner
+  breaks equal-cost ties by name so joining in a different order keeps
+  each worker's cached blocks useful.
   If the host restarted, everyone needs its new invitation.
 - If the plan fails, review its per-machine shortfalls. A smaller
   quantization, a different host, `--context 1024`, `--concurrency 1`
