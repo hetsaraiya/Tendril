@@ -1,8 +1,8 @@
 """Exercise friends mode on three Linux IP networks without touching the host network.
 
 Requires iproute2, iptables, util-linux, user namespaces, Tendril, both
-llama.cpp executables and a small GGUF. This is a transport regression test,
-not a benchmark or evidence of physical GPU performance.
+llama.cpp executables and a small GGUF. Optional measurements cover CPU
+execution on simulated links. Physical GPU trials use friends_app.py.
 """
 
 import argparse
@@ -20,7 +20,15 @@ import tempfile
 import time
 from pathlib import Path
 
-from friends_run import PROMPTS, SLM, correct
+from friends_run import (
+    COLORS,
+    PROMPTS,
+    SLM,
+    VISION,
+    VISION_PROMPT,
+    correct,
+    pinned_source,
+)
 from worker import chat_options, color_image, digest, observe_engine
 
 HOST = "198.18.0.2"
@@ -53,7 +61,7 @@ def stop(process):
 
 
 def network(stack, index, ms):
-    child = stack.enter_context(subprocess.Popen(["unshare", "--net", "sleep", "600"]))
+    child = stack.enter_context(subprocess.Popen(["unshare", "--net", "sleep", "1200"]))
     stack.callback(stop, child)
     peer = f"/proc/{child.pid}/ns/net"
     own = os.stat("/proc/self/ns/net").st_ino
@@ -128,7 +136,41 @@ def installed_client(parent):
     return {p.name: digest(p) for p in [exe, *paths]}
 
 
+def prepare_weights(args, root):
+    """Fetch members' pinned ranges before isolating the three networks."""
+    name = "LFM3-VL-2B-Q4_K_M.gguf"
+    projector = "mmproj-LFM3-VL-2B-F16.gguf"
+    files = VISION["files"]
+    if (args.model.name != name or digest(args.model) != files[name]["sha256"]
+            or digest(args.model.with_name(projector)) != files[projector]["sha256"]):
+        raise ValueError("use the pinned LFM3-VL Q4_K_M and F16 projector")
+    wan = args.prepared == "wan"
+
+    def prepare(i):
+        # These are the two CPU worker ranges. Check the actual cuts and
+        # owners at readiness, even if a different split would also fit.
+        interval = ("1-12", "13-23")[i - 1]
+        expected = ((423714816, 396509184) if wan else (64512000, 77414400))[i - 1]
+        cmd = [args.binary, "prefetch", pinned_source(VISION), "--layers", interval,
+               "--max-cache", str(expected) + "B", "--json"]
+        if wan:
+            cmd.append("--wan")
+        env = dict(os.environ, TENDRIL_CACHE=str(root / f"cache{i}"))
+        info = json.loads(subprocess.check_output(cmd, env=env, stdin=subprocess.DEVNULL, timeout=420))
+        if info != {"tensor_bytes": expected, "fetched_bytes": expected, "reused_bytes": 0}:
+            raise RuntimeError("wrong member cache contents")
+        return expected
+
+    started = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(2) as workers:
+        sizes = list(workers.map(prepare, (1, 2)))
+    return {"prepared": args.prepared, "prepared_bytes": sizes,
+            "prepare_s": round(time.monotonic() - started, 4),
+            "binary_sha256": digest(args.binary), "projector_sha256": files[projector]["sha256"]}
+
+
 def run(args, root, stack):
+    prep = prepare_weights(args, root) if args.prepared else {}
     # Only execute router commands in the new, disposable user and network namespaces.
     own = os.stat("/proc/self/ns/net").st_ino
     # Always create the network namespace here, even if invoked by hand.
@@ -136,6 +178,11 @@ def run(args, root, stack):
         raise RuntimeError("refusing to configure the host network")
     command("ip", "link", "set", "lo", "up")
     ns = [network(stack, i, args.delay_ms * i) for i in range(3)]
+    if args.upload_mbps:
+        # A single shared host uplink for both peers. Never configure a
+        # physical interface or separate full-rate buckets per worker.
+        command(*ns[0], "tc", "qdisc", "add", "dev", "link0", "root", "tbf",
+                "rate", f"{args.upload_mbps}mbit", "burst", "64kb", "latency", "250ms")
     command("iptables", "-P", "FORWARD", "DROP")
     command("iptables", "-A", "FORWARD", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT")
     # Only outbound UDP from either member to the invitation port. The
@@ -186,6 +233,12 @@ def run(args, root, stack):
             opts = [str(args.binary), "join", "--invite-file", str(invite)]
             if args.auto_recover:
                 opts.append("--resume")
+            if args.verify_prepared:
+                # These networks have no route to the model repository.
+                # Both the tensor locations and the weights must be local.
+                opts.extend(["--prefetch", pinned_source(VISION)])
+                if args.prepared == "wan":
+                    opts.append("--wan")
         opts += ["--name", f"machine-{i}", "--port", str(PORT), "--max-memory", args.max_memory]
         log = stack.enter_context((root / f"{i}.log").open("a"))
         child = stack.enter_context(
@@ -206,10 +259,21 @@ def run(args, root, stack):
     started = time.monotonic()
     for i in range(3):
         processes.append(start(i))
-    state = ready(processes, ns[0], time.monotonic() + 180)
+    state = ready(processes, ns[0], time.monotonic() + (690 if args.upload_mbps else 180))
     loaded = time.monotonic()
     model = state["deployments"][0]
     assert len(model["plan"]["stages"]) == 3 and model["plan"]["concurrency"] == 3
+    if args.prepared:
+        stages = [(s["machine"], s["layers"]) for s in model["plan"]["stages"]]
+        if stages != [("machine-0", [0, 1]), ("machine-1", [1, 13]), ("machine-2", [13, 24])]:
+            raise RuntimeError(f"wrong cache owners: {stages}")
+        [bucket] = json.loads(command(*ns[0], "tc", "-j", "-s", "qdisc", "show", "dev", "link0"))
+        if (bucket["kind"] != "tbf" or bucket["options"]["rate"] != args.upload_mbps * 125000
+                or not bucket["bytes"] or not bucket["overlimits"]):
+            raise RuntimeError("host traffic did not exercise the shared link limit")
+        prep.update(upload_mbps=args.upload_mbps, uplink_bytes=bucket["bytes"], drops=bucket["drops"])
+        if args.verify_prepared:
+            prep["verified_without_origin"] = True
     assert all(s["memory_needed"] <= s["memory_free"] for s in model["plan"]["stages"])
     if args.require_pooled:
         assert all(model["plan"]["weight_bytes"] > s["memory_free"] for s in model["plan"]["stages"])
@@ -229,6 +293,10 @@ def run(args, root, stack):
     def chat(item):
         i, namespace = item
         prompt = PROMPTS[i][0] if measure else f"Count from {i} to {i + 3}."
+        if args.prepared:
+            rgb = tuple(255 if j == i else 0 for j in range(3))
+            prompt = [{"type": "image_url", "image_url": {"url": color_image(rgb)}},
+                      {"type": "text", "text": VISION_PROMPT}]
         code, result = request(
             namespace,
             "/v1/chat/completions",
@@ -245,7 +313,7 @@ def run(args, root, stack):
         assert code == 200 and result["choices"], result
         if measure:
             text = result["choices"][0]["message"]["content"]
-            assert correct(text, i, False), (i, text)
+            assert correct(text, i, bool(args.prepared)), (i, text)
             answers[i] = text
         return result["usage"]["completion_tokens"]
 
@@ -260,7 +328,9 @@ def run(args, root, stack):
             finished = time.monotonic()
             assert answers == first and counts == warm_counts
             timing = {
-                "cpu_only": True, "model_sha256": SLM["sha256"], "warmup": not args.skip_warmup,
+                **prep, "cpu_only": True, "model_sha256": (
+                    VISION["files"][args.model.name]["sha256"] if args.prepared else SLM["sha256"]
+                ), "warmup": not args.skip_warmup,
                 "delay_ms": [args.delay_ms, args.delay_ms * 2],
                 "load_s": round(loaded - started, 4), "cold_s": round(completed - started, 4),
                 "warm_s": round(finished - completed, 4), "answers": answers,
@@ -271,13 +341,16 @@ def run(args, root, stack):
     assert min(counts) > 0
     check_networks()
     visual = []
-    if args.vision:
+    if args.prepared:
+        assert model["vision"]
+        visual = [answer.strip().lower() for answer in answers]
+    elif args.vision:
         assert model["vision"], "missing projector"
-        for i, color in enumerate(["red", "green", "blue"]):
+        for i, color in enumerate(COLORS):
             rgb = tuple(255 if j == i else 0 for j in range(3))
             body = {"model": model["name"], "messages": [{"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": color_image(rgb)}},
-                {"type": "text", "text": "Which solid color fills this image? Reply with one word: red, green or blue."}
+                {"type": "text", "text": VISION_PROMPT}
             ]}], "temperature": 0, "seed": 42, "cache_prompt": False, **chat_options(None, 64)}
             code, result = request(ns[i], "/v1/chat/completions", body)
             assert code == 200, result
@@ -355,6 +428,11 @@ def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/tendril"))
     parser.add_argument("--delay-ms", type=int, default=2)
+    parser.add_argument("--prepared", choices=("stock", "wan"),
+                        help="prefetch the two LFM3-VL member ranges before network isolation")
+    parser.add_argument("--verify-prepared", action="store_true",
+                        help="repeat --prefetch at join with the public repository unreachable")
+    parser.add_argument("--upload-mbps", type=int, help="shared host egress rate for --prepared, 20 to 200 Mbit/s")
     parser.add_argument("--max-memory", default="2GiB")
     parser.add_argument("--require-pooled", action="store_true",
                         help="assert that weights exceed each individual configured budget")
@@ -363,13 +441,18 @@ def main():
     recovery.add_argument("--auto-recover", action="store_true", help="restart one join and wait for automatic reload")
     server = parser.add_mutually_exclusive_group()
     server.add_argument("--measure-server", type=Path, help="path to CPU llama-server for paired SmolLM2 trials")
-    server.add_argument("--installed-wan", action="store_true", help="exercise tendril setup --wan on SmolLM2")
+    server.add_argument("--installed-wan", action="store_true", help="exercise tendril setup --wan")
     parser.add_argument("--skip-warmup", action="store_true", help="disable the dummy pass in a measured trial")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--text-only", action="store_true")
     mode.add_argument("--vision", action="store_true", help="send a different color to each chat endpoint")
     parser.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if (args.prepared or args.verify_prepared or args.upload_mbps is not None) and not (
+            args.prepared and args.installed_wan and args.vision and args.max_memory == "2GiB"
+            and not (args.recover or args.auto_recover or args.require_pooled)
+            and 20 <= (args.upload_mbps or 0) <= 200):
+        parser.error("use --installed-wan --vision --prepared stock|wan --upload-mbps 20..200 with 2GiB")
     if args.skip_warmup and not args.measure_server:
         parser.error("--skip-warmup requires --measure-server")
     if not args.inner:
@@ -377,7 +460,8 @@ def main():
     args.binary, args.model = args.binary.resolve(strict=True), args.model.resolve(strict=True)
     if args.measure_server:
         args.measure_server = args.measure_server.resolve(strict=True)
-    if (args.measure_server or args.installed_wan) and (args.vision or digest(args.model) != SLM["sha256"]):
+    if (args.measure_server or args.installed_wan) and not args.prepared and (
+            args.vision or digest(args.model) != SLM["sha256"]):
         parser.error("measure the pinned SmolLM2 text GGUF")
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)

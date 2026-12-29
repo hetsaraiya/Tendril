@@ -118,6 +118,44 @@ passes `--wan` to `tendril join --prefetch` and fetches weights over
 overhead. Direct downloads come from the public repository and can take
 longer than a local transfer.
 
+To test a constrained upload, use the installed WAN client from the
+namespace test above. Keep the pinned LFM3-VL GGUF and its F16 projector
+in the same directory. These trials fetch the two member ranges into
+fresh caches **before** starting the group. Stock and WAN here refer
+only to the member download threshold. The host uses the same executable
+and WAN libraries in every trial.
+
+```bash
+for mode in wan stock stock wan; do
+    python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$vision" \
+        --delay-ms 25 --installed-wan --vision --prepared "$mode" --upload-mbps 40
+done
+```
+
+In the [four measured trials](results/friends-uplink-40mbit-cpu.jsonl),
+the two peers share one Linux traffic control bucket on the host's
+disposable network interface. The test checks that the rate limit took
+effect and records its byte counter and drops. Only the host-to-member
+paths have 25 and 50 ms of added delay. `prepare_s` measures concurrent
+public downloads on the local internet connection. `load_s` runs from
+host launch to readiness, and `cold_s` includes both loading and the first
+three image replies. Add `prepare_s` once to include advance preparation.
+Each participant asks a second time, then one disconnects and the
+remaining member must receive HTTP 503.
+
+For a [separate offline verification](results/friends-prefetch-offline-cpu.json), ask each joining process to
+recheck its public source. At this point both member networks can
+reach only the host's UDP port. The initial preparation still needs
+internet access. This test exercises the saved tensor directories and
+weight receipts. Both members verified their assigned portions of
+820,224,000 bytes of weights. All six image replies matched. The
+record is independent of the timing comparison above.
+
+```bash
+python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$vision" \
+    --delay-ms 25 --installed-wan --vision --prepared wan --upload-mbps 40 --verify-prepared
+```
+
 For the [command-line cache test](results/friends-prepare-2026-12-29.jsonl),
 use a new directory. The first command must fail before downloading tensors.
 The file is the pinned LFM3-VL-2B Q4_K_M used in the image checks.

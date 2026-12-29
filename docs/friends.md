@@ -559,6 +559,31 @@ matched and the final cache sizes were identical. Median loading took
 This test used one Linux CPU machine and fresh caches. Use the smaller
 threshold when host upload is scarce, or prepare the weights in advance.
 
+We then [limited the host to 40 Mbit/s](../tools/gpu_bench/results/friends-uplink-40mbit-cpu.jsonl)
+shared between both members. Each prepared its assigned blocks in advance
+from the pinned public file. The three CPU processes used separate Linux
+networks with direct connections and 25 and 50 ms of added one-way delay.
+Both settings used the same WAN host, 1/12/11 split and LFM3-VL image prompts.
+
+| Median of two runs per member setting | Over 10 MiB | Over 1 MiB |
+| --- | ---: | ---: |
+| Both members preparing in parallel | 30.93 s | 96.81 s |
+| Host launch to group ready | 217.49 s | 75.28 s |
+| Preparation plus launch to ready | 248.42 s | 172.09 s |
+| Bytes on the shared uplink through readiness | 962.67 MB | 247.56 MB |
+
+The smaller threshold cut the wait after launch by **65.4%**. It also
+saved time in both orders when counting public downloads, which ran
+over the local internet connection and varied between trials. All 24
+image replies matched. This measures startup on simulated home links.
+It cannot predict token speed or another household's download rate.
+
+In a [separate join test](../tools/gpu_bench/results/friends-prefetch-offline-cpu.json),
+both members ran `join --prefetch` after losing access to the repository.
+They verified 820 MB of prepared tensors, loaded the model and served
+two correct image replies each. The host also answered twice. When
+one member disconnected, the other received HTTP 503.
+
 The [Granite 4.2 3B run](../tools/gpu_bench/results/friends-granite-2026-12-29.json)
 limited the T4 to 2 GiB and the L4 and A10 to 1,675 MiB each. This put
 the 2.24 GB of weights above each planning budget. The same cards can

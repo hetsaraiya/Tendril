@@ -2,6 +2,8 @@
 
 import copy
 import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -294,3 +296,50 @@ class FriendsEvidence(unittest.TestCase):
             self.assertGreater(row["host_sent_at_ready"], 0)
         for baseline, wan in ((rows[1], rows[0]), (rows[2], rows[3])):
             self.assertLess(wan["host_sent_at_ready"], 0.27 * baseline["host_sent_at_ready"])
+
+    def test_shared_uplink_requires_the_controlled_vision_workload(self):
+        script = Path(__file__).with_name("friends_netns.py")
+        flags = ["--installed-wan", "--vision", "--prepared", "wan", "--upload-mbps"]
+        for options in (["--verify-prepared"], ["--upload-mbps", "40"], flags[:-1], [*flags, "0"], [*flags, "201"],
+                        [*flags, "40", "--require-pooled"], [*flags, "40", "--recover"]):
+            with self.subTest(options):
+                result = subprocess.run([sys.executable, script, "unused", *options],
+                                        check=False, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--upload-mbps 20..200", result.stderr)
+
+    def test_prepared_members_share_one_limited_uplink(self):
+        path = RESULTS / "friends-uplink-40mbit-cpu.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([r["prepared"] for r in rows], ["wan", "stock", "stock", "wan"])
+        for r in rows:
+            self.assertEqual(r["networks"], 3)
+            self.assertTrue(r["cpu_only"] and r["loopback_only"] and r["udp_only"] and r["warmup"])
+            self.assertEqual(r["budget_bytes"], [2 << 30] * 3)
+            self.assertEqual(r["layers"], [[0, 1], [1, 13], [13, 24]])
+            self.assertEqual((r["upload_mbps"], r["delay_ms"]), (40, [25, 50]))
+            self.assertEqual(r["binary_sha256"], rows[0]["binary_sha256"])
+            self.assertEqual(r["wan_files"], rows[0]["wan_files"])
+            self.assertEqual(r["model_sha256"], friends.VISION["files"]["LFM3-VL-2B-Q4_K_M.gguf"]["sha256"])
+            self.assertEqual(r["projector_sha256"], friends.VISION["files"]["mmproj-LFM3-VL-2B-F16.gguf"]["sha256"])
+            expected = [423714816, 396509184] if r["prepared"] == "wan" else [64512000, 77414400]
+            self.assertEqual(r["prepared_bytes"], expected)
+            self.assertEqual((r["answers"], r["chats"]), (["Red", "Green", "Blue"], [2, 2, 2]))
+            self.assertEqual(r["lost_member_http"], 503)
+            self.assertTrue(0 < r["load_s"] < r["cold_s"] and r["warm_s"] > 0 and r["prepare_s"] > 0)
+            self.assertGreater(r["uplink_bytes"], sum(r["first_load_bytes_sent"]))
+            # The bucket can send at most 5 MB each second plus its initial burst.
+            self.assertLessEqual(r["uplink_bytes"], r["load_s"] * 5_000_000 + 65536)
+        for stock, wan in ((rows[1], rows[0]), (rows[2], rows[3])):
+            self.assertLess(wan["uplink_bytes"], 0.27 * stock["uplink_bytes"])
+            self.assertLess(wan["load_s"], stock["load_s"])
+
+    def test_both_members_verified_their_cache_after_network_isolation(self):
+        offline = json.loads((RESULTS / "friends-prefetch-offline-cpu.json").read_text())
+        reference = json.loads((RESULTS / "friends-uplink-40mbit-cpu.jsonl").read_text().splitlines()[0])
+        self.assertIs(offline["verified_without_origin"], True)
+        self.assertNotIn("verified_without_origin", reference)
+        for key in ("cpu_only", "networks", "udp_only", "loopback_only", "delay_ms", "upload_mbps", "wan_files",
+                    "model_sha256", "projector_sha256", "prepared", "prepared_bytes", "layers", "budget_bytes",
+                    "answers", "chats", "lost_member_http"):
+            self.assertEqual(offline[key], reference[key], key)

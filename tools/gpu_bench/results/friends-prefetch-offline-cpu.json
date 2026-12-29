@@ -1,0 +1,73 @@
+{
+  "answers": [
+    "Red",
+    "Green",
+    "Blue"
+  ],
+  "binary_sha256": "3863c846c7cd67ec7c78b9f2517249494ac51eb9aa232cad83b4dd5004c5a19d",
+  "budget_bytes": [
+    2147483648,
+    2147483648,
+    2147483648
+  ],
+  "chats": [
+    2,
+    2,
+    2
+  ],
+  "cold_s": 156.0124,
+  "cpu_only": true,
+  "delay_ms": [
+    25,
+    50
+  ],
+  "drops": 0,
+  "first_load_bytes_sent": [
+    229872859,
+    10630089
+  ],
+  "layers": [
+    [
+      0,
+      1
+    ],
+    [
+      1,
+      13
+    ],
+    [
+      13,
+      24
+    ]
+  ],
+  "load_s": 90.7312,
+  "loopback_only": true,
+  "lost_member_http": 503,
+  "model_sha256": "56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb",
+  "networks": 3,
+  "prepare_s": 113.5865,
+  "prepared": "wan",
+  "prepared_bytes": [
+    423714816,
+    396509184
+  ],
+  "projector_sha256": "1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e",
+  "resumed_tokens": null,
+  "udp_only": true,
+  "uplink_bytes": 247570712,
+  "upload_mbps": 40,
+  "verified_without_origin": true,
+  "visual": [
+    "red",
+    "green",
+    "blue"
+  ],
+  "wan_files": {
+    "libggml-rpc.so": "8c77e5e32cc5558d66ddaf79702dc928267946e7805911902df9924a71298062",
+    "libllama.so.1": "9f7c8f66849c49654bfc1e376ab84b4edea039424deadda6d2fa6cc5070283b4",
+    "llama-server": "5b3e192b6897596bb591b34ccef48ca7d10819deb7e883d274b13d17cd47030e"
+  },
+  "warm_s": 51.8126,
+  "warmup": true,
+  "weight_bytes": 1470376256
+}
