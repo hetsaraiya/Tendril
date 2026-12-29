@@ -1,0 +1,410 @@
+{
+  "admitted_s": 45.459,
+  "control": [
+    {
+      "answer": "Red",
+      "correct": true,
+      "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+      "first_s": 0.4005,
+      "question": 0,
+      "sent": 1798525567.2548,
+      "tokens": 2,
+      "wall_s": 0.413
+    },
+    {
+      "answer": "Green",
+      "correct": true,
+      "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+      "first_s": 0.1046,
+      "question": 1,
+      "sent": 1798525567.6696,
+      "tokens": 2,
+      "wall_s": 0.1169
+    },
+    {
+      "answer": "Blue",
+      "correct": true,
+      "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+      "first_s": 0.0782,
+      "question": 2,
+      "sent": 1798525567.7883,
+      "tokens": 2,
+      "wall_s": 0.0875
+    }
+  ],
+  "elapsed_s": 406.515,
+  "layout": {
+    "buffers": [
+      "0.07.503.720 I load_tensors: offloaded 25/25 layers to GPU",
+      "0.07.503.744 I load_tensors:        CUDA0 model buffer size =   486.48 MiB",
+      "0.07.503.746 I load_tensors: RPC0[127.0.0.1:55024] model buffer size =   273.66 MiB",
+      "0.07.503.747 I load_tensors: RPC0[127.0.0.1:55700] model buffer size =   280.68 MiB",
+      "0.45.863.647 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+      "0.46.007.055 I llama_kv_cache: RPC0[127.0.0.1:55024] KV buffer size =     6.00 MiB",
+      "0.47.381.287 I llama_kv_cache: RPC0[127.0.0.1:55700] KV buffer size =     6.00 MiB",
+      "0.47.382.084 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+      "0.47.524.426 I llama_kv_cache: RPC0[127.0.0.1:55024] KV buffer size =     6.00 MiB",
+      "0.47.680.181 I llama_kv_cache: RPC0[127.0.0.1:55700] KV buffer size =     3.00 MiB",
+      "0.54.750.398 I sched_reserve: RPC0[127.0.0.1:55700] compute buffer size =    15.64 MiB",
+      "0.54.750.413 I sched_reserve: RPC0[127.0.0.1:55024] compute buffer size =    15.64 MiB",
+      "0.54.750.414 I sched_reserve:      CUDA0 compute buffer size =    16.65 MiB",
+      "2.19.131.873 I mtmd_context:      CUDA0 compute buffer size =   289.43 MiB"
+    ],
+    "context": 512,
+    "load_s": 145.962,
+    "model": "LFM3-VL-2B-Q4_K_M.gguf",
+    "model_sha256": "56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb",
+    "projector_sha256": "1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e",
+    "slots": 3,
+    "stages": [
+      {
+        "backend": "CUDA",
+        "layers": [
+          0,
+          8
+        ],
+        "machine": "west",
+        "memory_free": 1184890880,
+        "memory_needed": 1123119769,
+        "weight_bytes": 294315008
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          8,
+          16
+        ],
+        "machine": "east",
+        "memory_free": 1184890880,
+        "memory_needed": 1116886835,
+        "weight_bytes": 286953472
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          16,
+          24
+        ],
+        "machine": "host",
+        "memory_free": 2254438400,
+        "memory_needed": 2156899100,
+        "weight_bytes": 1104147776
+      }
+    ],
+    "vision": true,
+    "weights": 1470376256
+  },
+  "matches_control": true,
+  "no_warmup": false,
+  "nodes": [
+    {
+      "answers": [
+        {
+          "answer": "Red",
+          "correct": true,
+          "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+          "first_s": 108.7275,
+          "question": 0,
+          "sent": 1798525354.3879,
+          "tokens": 2,
+          "wall_s": 122.0826
+        },
+        {
+          "answer": "Green",
+          "correct": true,
+          "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+          "first_s": 2.9262,
+          "question": 1,
+          "sent": 1798525481.0098,
+          "tokens": 2,
+          "wall_s": 23.5332
+        },
+        {
+          "answer": "Blue",
+          "correct": true,
+          "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+          "first_s": 2.6738,
+          "question": 2,
+          "sent": 1798525514.5152,
+          "tokens": 2,
+          "wall_s": 14.797
+        },
+        {
+          "answer": "Red",
+          "correct": true,
+          "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+          "first_s": 2.9144,
+          "question": 0,
+          "sent": 1798525531.2116,
+          "tokens": 2,
+          "wall_s": 6.3983
+        },
+        {
+          "answer": "Green",
+          "correct": true,
+          "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+          "first_s": 2.6649,
+          "question": 1,
+          "sent": 1798525539.484,
+          "tokens": 2,
+          "wall_s": 6.7891
+        },
+        {
+          "answer": "Blue",
+          "correct": true,
+          "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+          "first_s": 2.9841,
+          "question": 2,
+          "sent": 1798525548.3361,
+          "tokens": 2,
+          "wall_s": 6.4726
+        },
+        {
+          "answer": "Red",
+          "correct": true,
+          "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+          "first_s": 2.982,
+          "question": 0,
+          "sent": 1798525556.6788,
+          "tokens": 2,
+          "wall_s": 6.4626
+        }
+      ],
+      "identity": {
+        "binary": "43df754ed1fc53f27ea6dd1178ad8ca93716b9664ec9a79237b44befcc8fb5b4",
+        "cloud": "CLOUD_PROVIDER_AWS",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "Tesla T4",
+          "total": 15360,
+          "used": 3
+        },
+        "links": [
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 24384850,
+            "rtt_ms": 78.461,
+            "sent_bytes": 342906621
+          },
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 24209821,
+            "rtt_ms": 96.354,
+            "sent_bytes": 335406914
+          }
+        ],
+        "memory_used_mib": 1329,
+        "node": "host",
+        "region": "us-west",
+        "region_id": null,
+        "requests": 21
+      },
+      "index": 0
+    },
+    {
+      "answers": [
+        {
+          "answer": "Green",
+          "correct": true,
+          "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+          "first_s": 122.1349,
+          "question": 1,
+          "sent": 1798525354.3874,
+          "tokens": 2,
+          "wall_s": 125.0197
+        },
+        {
+          "answer": "Blue",
+          "correct": true,
+          "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+          "first_s": 23.5738,
+          "question": 2,
+          "sent": 1798525481.0095,
+          "tokens": 2,
+          "wall_s": 31.9107
+        },
+        {
+          "answer": "Red",
+          "correct": true,
+          "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+          "first_s": 14.832,
+          "question": 0,
+          "sent": 1798525514.5154,
+          "tokens": 2,
+          "wall_s": 15.0933
+        },
+        {
+          "answer": "Green",
+          "correct": true,
+          "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+          "first_s": 6.4398,
+          "question": 1,
+          "sent": 1798525531.2117,
+          "tokens": 2,
+          "wall_s": 6.6988
+        },
+        {
+          "answer": "Blue",
+          "correct": true,
+          "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+          "first_s": 6.8318,
+          "question": 2,
+          "sent": 1798525539.484,
+          "tokens": 2,
+          "wall_s": 7.2682
+        },
+        {
+          "answer": "Red",
+          "correct": true,
+          "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+          "first_s": 6.5075,
+          "question": 0,
+          "sent": 1798525548.3359,
+          "tokens": 2,
+          "wall_s": 6.7687
+        },
+        {
+          "answer": "Green",
+          "correct": true,
+          "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+          "first_s": 6.5035,
+          "question": 1,
+          "sent": 1798525556.6794,
+          "tokens": 2,
+          "wall_s": 6.7644
+        }
+      ],
+      "identity": {
+        "binary": "43df754ed1fc53f27ea6dd1178ad8ca93716b9664ec9a79237b44befcc8fb5b4",
+        "cloud": "CLOUD_PROVIDER_GCP",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA L4",
+          "total": 23034,
+          "used": 5
+        },
+        "memory_used_mib": 528,
+        "node": "east",
+        "region": "us-east",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA L4 (22614 MiB, 22420 MiB free)"
+        ]
+      },
+      "index": 1
+    },
+    {
+      "answers": [
+        {
+          "answer": "Blue",
+          "correct": true,
+          "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+          "first_s": 122.1227,
+          "question": 2,
+          "sent": 1798525354.3883,
+          "tokens": 2,
+          "wall_s": 125.0164
+        },
+        {
+          "answer": "Red",
+          "correct": true,
+          "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+          "first_s": 23.5695,
+          "question": 0,
+          "sent": 1798525481.0099,
+          "tokens": 2,
+          "wall_s": 31.9058
+        },
+        {
+          "answer": "Green",
+          "correct": true,
+          "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+          "first_s": 14.8302,
+          "question": 1,
+          "sent": 1798525514.5151,
+          "tokens": 2,
+          "wall_s": 15.0921
+        },
+        {
+          "answer": "Blue",
+          "correct": true,
+          "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+          "first_s": 6.4384,
+          "question": 2,
+          "sent": 1798525531.2118,
+          "tokens": 2,
+          "wall_s": 6.6963
+        },
+        {
+          "answer": "Red",
+          "correct": true,
+          "digest": "ba19e9c3d5f49882ddaafed4f286a8a81491150426d321179270e27e74a89097",
+          "first_s": 6.8225,
+          "question": 0,
+          "sent": 1798525539.4838,
+          "tokens": 2,
+          "wall_s": 7.2624
+        },
+        {
+          "answer": "Green",
+          "correct": true,
+          "digest": "d486dfbd5fb578340bccbdd0a662527eab38550648d5f44517e5ac71b8824703",
+          "first_s": 6.505,
+          "question": 1,
+          "sent": 1798525548.3366,
+          "tokens": 2,
+          "wall_s": 6.7657
+        },
+        {
+          "answer": "Blue",
+          "correct": true,
+          "digest": "ec7d56a01607001e6401366417c5e2eb00ffa0df17ca1a9a831e0b32c8f11bf7",
+          "first_s": 6.5027,
+          "question": 2,
+          "sent": 1798525556.6793,
+          "tokens": 2,
+          "wall_s": 6.7627
+        }
+      ],
+      "identity": {
+        "binary": "43df754ed1fc53f27ea6dd1178ad8ca93716b9664ec9a79237b44befcc8fb5b4",
+        "cloud": "CLOUD_PROVIDER_OCI",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA A10",
+          "total": 23028,
+          "used": 4
+        },
+        "memory_used_mib": 593,
+        "node": "west",
+        "region": "us-east",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA A10 (22609 MiB, 22374 MiB free)"
+        ]
+      },
+      "index": 2
+    }
+  ],
+  "participants": 3,
+  "ready_links": [
+    {
+      "connection": "relay",
+      "name": "west",
+      "received_bytes": 771267,
+      "rtt_ms": 78.192,
+      "sent_bytes": 303213955
+    },
+    {
+      "connection": "relay",
+      "name": "east",
+      "received_bytes": 631212,
+      "rtt_ms": 71.05,
+      "sent_bytes": 295728374
+    }
+  ],
+  "series": true,
+  "verified": true
+}

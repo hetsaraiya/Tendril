@@ -169,6 +169,17 @@ single-T4 reference exactly. The cold requests took 33.85–34.04 seconds
 each. This small model fits on one GPU. The test establishes distributed
 execution and shared access. It does not establish a speed gain.
 
+The [three-cloud vision run](../tools/gpu_bench/results/friends-series-2026-12-29.json)
+then placed eight blocks of LFM3-VL-2B Q4_K_M on each GPU. The T4
+and F16 projector ran on AWS in the western US. The L4 and A10 ran
+on Google Cloud and Oracle Cloud in the eastern US. All **21 color
+answers** across seven overlapping rounds matched the single T4
+reference byte for byte. The first load sent 599 MB to the two
+members. Loading took 145.96 seconds. The slowest request in the first
+round took 125.02 seconds, with a 7.02 second median across the next
+six rounds. These are simple image tests with a small model. The
+reference used serial requests and does not give a concurrency baseline.
+
 The [namespace tests](../tools/gpu_bench/results/friends-netns-cpu.jsonl)
 ran on a single Linux CPU machine on three isolated IP networks.
 All three clients received replies from a 1.47 GB LFM3-VL model

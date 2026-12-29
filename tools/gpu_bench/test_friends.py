@@ -24,6 +24,16 @@ class FriendsEvidence(unittest.TestCase):
             ["CLOUD_PROVIDER_AWS", "CLOUD_PROVIDER_GCP", "CLOUD_PROVIDER_OCI"],
         )
 
+    def test_seven_overlapping_image_rounds_match_the_reference(self):
+        record = json.loads((RESULTS / "friends-series-2026-12-29.json").read_text())
+        friends.validate(record)
+        self.assertTrue(record["layout"]["vision"])
+        self.assertEqual([s["layers"] for s in record["layout"]["stages"]], [[0, 8], [8, 16], [16, 24]])
+        self.assertTrue(friends.matches_control(record))
+        self.assertEqual(record["nodes"][0]["identity"]["requests"], 21)
+        for member in record["nodes"]:
+            self.assertEqual({a["question"] for a in member["answers"]}, {0, 1, 2})
+
     def test_reject_missing_physical_evidence(self):
         edits = {
             "same cloud": lambda d: d["nodes"][1]["identity"].update(cloud=d["nodes"][0]["identity"]["cloud"]),
