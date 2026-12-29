@@ -1,0 +1,621 @@
+{
+  "benchmark": "prefetch::tests::bench_cold_and_warm_setup",
+  "original": "d833f86cc5792f4f9627a7c0dc3aaeaef180bbda",
+  "profile": "release opt-level=3, LTO off, codegen-units=8",
+  "network": "local synthetic HTTP/1.1, RTT 100 ms except unpaced",
+  "tensor_mib": 384,
+  "runs": [
+    {
+      "revision": "original",
+      "peak_rss_kib": 35136,
+      "cases": {
+        "many/conn-100": {
+          "cold": {
+            "seconds": 18.71,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 4,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.63,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/conn-100/link-300": {
+          "cold": {
+            "seconds": 18.15,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.98,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/link-300": {
+          "cold": {
+            "seconds": 13.05,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.75,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "large/conn-100": {
+          "cold": {
+            "seconds": 18.55,
+            "tensor_requests": 8,
+            "http_requests": 18,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.69,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "shards/conn-100": {
+          "cold": {
+            "seconds": 23.01,
+            "tensor_requests": 32,
+            "http_requests": 80,
+            "connections": 4,
+            "body_bytes": 436207616
+          },
+          "warm": {
+            "seconds": 7.03,
+            "tensor_requests": 0,
+            "http_requests": 16,
+            "connections": 0,
+            "body_bytes": 33554432
+          }
+        },
+        "many/unpaced": {
+          "cold": {
+            "seconds": 2.73,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.04,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        }
+      }
+    },
+    {
+      "revision": "updated",
+      "peak_rss_kib": 52260,
+      "cases": {
+        "many/conn-100": {
+          "cold": {
+            "seconds": 9.11,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.74,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/conn-100/link-300": {
+          "cold": {
+            "seconds": 12.28,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.66,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/link-300": {
+          "cold": {
+            "seconds": 11.78,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.45,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "large/conn-100": {
+          "cold": {
+            "seconds": 11.56,
+            "tensor_requests": 8,
+            "http_requests": 18,
+            "connections": 6,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.47,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "shards/conn-100": {
+          "cold": {
+            "seconds": 9.77,
+            "tensor_requests": 16,
+            "http_requests": 48,
+            "connections": 6,
+            "body_bytes": 436273152
+          },
+          "warm": {
+            "seconds": 2.96,
+            "tensor_requests": 0,
+            "http_requests": 16,
+            "connections": 0,
+            "body_bytes": 33554432
+          }
+        },
+        "many/unpaced": {
+          "cold": {
+            "seconds": 1.96,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 7,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 1.97,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        }
+      }
+    },
+    {
+      "revision": "updated",
+      "peak_rss_kib": 51756,
+      "cases": {
+        "many/conn-100": {
+          "cold": {
+            "seconds": 9.32,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.51,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/conn-100/link-300": {
+          "cold": {
+            "seconds": 12.3,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.6,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/link-300": {
+          "cold": {
+            "seconds": 11.83,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 7,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.34,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "large/conn-100": {
+          "cold": {
+            "seconds": 11.65,
+            "tensor_requests": 8,
+            "http_requests": 18,
+            "connections": 6,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.31,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "shards/conn-100": {
+          "cold": {
+            "seconds": 9.84,
+            "tensor_requests": 16,
+            "http_requests": 48,
+            "connections": 6,
+            "body_bytes": 436273152
+          },
+          "warm": {
+            "seconds": 2.96,
+            "tensor_requests": 0,
+            "http_requests": 16,
+            "connections": 0,
+            "body_bytes": 33554432
+          }
+        },
+        "many/unpaced": {
+          "cold": {
+            "seconds": 1.9,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 7,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 1.69,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        }
+      }
+    },
+    {
+      "revision": "original",
+      "peak_rss_kib": 34064,
+      "cases": {
+        "many/conn-100": {
+          "cold": {
+            "seconds": 18.95,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.34,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/conn-100/link-300": {
+          "cold": {
+            "seconds": 19.12,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.27,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/link-300": {
+          "cold": {
+            "seconds": 14.52,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.03,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "large/conn-100": {
+          "cold": {
+            "seconds": 18.61,
+            "tensor_requests": 8,
+            "http_requests": 18,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.46,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "shards/conn-100": {
+          "cold": {
+            "seconds": 23.48,
+            "tensor_requests": 32,
+            "http_requests": 80,
+            "connections": 3,
+            "body_bytes": 436207616
+          },
+          "warm": {
+            "seconds": 6.69,
+            "tensor_requests": 0,
+            "http_requests": 16,
+            "connections": 0,
+            "body_bytes": 33554432
+          }
+        },
+        "many/unpaced": {
+          "cold": {
+            "seconds": 2.06,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.32,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        }
+      }
+    },
+    {
+      "revision": "original",
+      "peak_rss_kib": 36664,
+      "cases": {
+        "many/conn-100": {
+          "cold": {
+            "seconds": 19.27,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.29,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/conn-100/link-300": {
+          "cold": {
+            "seconds": 19.11,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.3,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/link-300": {
+          "cold": {
+            "seconds": 13.82,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.54,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "large/conn-100": {
+          "cold": {
+            "seconds": 18.78,
+            "tensor_requests": 8,
+            "http_requests": 18,
+            "connections": 3,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.31,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "shards/conn-100": {
+          "cold": {
+            "seconds": 23.5,
+            "tensor_requests": 32,
+            "http_requests": 80,
+            "connections": 3,
+            "body_bytes": 436207616
+          },
+          "warm": {
+            "seconds": 6.69,
+            "tensor_requests": 0,
+            "http_requests": 16,
+            "connections": 0,
+            "body_bytes": 33554432
+          }
+        },
+        "many/unpaced": {
+          "cold": {
+            "seconds": 2.05,
+            "tensor_requests": 32,
+            "http_requests": 66,
+            "connections": 4,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 1.65,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        }
+      }
+    },
+    {
+      "revision": "updated",
+      "peak_rss_kib": 52460,
+      "cases": {
+        "many/conn-100": {
+          "cold": {
+            "seconds": 9.36,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.42,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/conn-100/link-300": {
+          "cold": {
+            "seconds": 12.31,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.39,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "many/link-300": {
+          "cold": {
+            "seconds": 11.8,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 6,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 2.41,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "large/conn-100": {
+          "cold": {
+            "seconds": 11.64,
+            "tensor_requests": 8,
+            "http_requests": 18,
+            "connections": 6,
+            "body_bytes": 406847488
+          },
+          "warm": {
+            "seconds": 2.31,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        },
+        "shards/conn-100": {
+          "cold": {
+            "seconds": 9.78,
+            "tensor_requests": 16,
+            "http_requests": 48,
+            "connections": 6,
+            "body_bytes": 436273152
+          },
+          "warm": {
+            "seconds": 3.1,
+            "tensor_requests": 0,
+            "http_requests": 16,
+            "connections": 0,
+            "body_bytes": 33554432
+          }
+        },
+        "many/unpaced": {
+          "cold": {
+            "seconds": 1.98,
+            "tensor_requests": 16,
+            "http_requests": 34,
+            "connections": 7,
+            "body_bytes": 406913024
+          },
+          "warm": {
+            "seconds": 1.87,
+            "tensor_requests": 0,
+            "http_requests": 2,
+            "connections": 0,
+            "body_bytes": 4194304
+          }
+        }
+      }
+    }
+  ]
+}

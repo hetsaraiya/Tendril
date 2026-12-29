@@ -66,6 +66,39 @@ on one direction only. The cold measurement includes startup and all
 three initial answers. Median cold times were 22.35 s with normal warm-up
 and 23.33 s with it disabled. The public CLI keeps the engine default.
 
+### Member download benchmark
+
+The [local HTTP measurements](results/friends-prefetch-http-2026-12-29.json)
+use generated GGUF files with 384 MiB of eligible tensors and an HTTP
+redirect per range. The test server simulates a 100 ms round trip, except
+for the unlimited case. The original implementation was taken from
+`d833f86` with the same test server and benchmark added. Each trial starts
+empty and repeats with a verified cache. Three trials per implementation
+ran in the order old, new, new, old, old, new on one CPU machine.
+
+| Simulated download | Median cold before | Median cold after | Tensor requests before / after |
+| --- | ---: | ---: | ---: |
+| 32 × 12 MiB, 100 Mbit/s per connection | 18.95 s | 9.32 s | 32 / 16 |
+| Same with a 300 Mbit/s total limit | 19.11 s | 12.30 s | 32 / 16 |
+| Same with only a 300 Mbit/s total limit | 13.82 s | 11.80 s | 32 / 16 |
+| 8 × 48 MiB, 100 Mbit/s per connection | 18.61 s | 11.64 s | 8 / 8 |
+| 8 shards × 4 × 12 MiB, 100 Mbit/s per connection | 23.48 s | 9.78 s | 32 / 16 |
+| 32 × 12 MiB, no pacing | 2.06 s | 1.96 s | 32 / 16 |
+
+The warm runs made zero tensor requests. The eight-shard warm median
+fell from 6.69 s to 2.96 s. Some single-shard warm medians regressed by
+up to 0.30 s. The highest resident memory sample for the whole test
+process, including its HTTP server, rose from 36,664 KiB to 52,460 KiB.
+The grouped 32-tensor cases transferred 65,536 extra bytes. This measures
+member cache preparation only. It excludes public CDN behavior, model
+loading by the inference engine, and token generation.
+
+```bash
+CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+  cargo test --release --locked --all-features -p tendril-cluster --lib \
+  prefetch::tests::bench -- --ignored --nocapture
+```
+
 ### Paid cross-cloud runs
 
 [friends_app.py](friends_app.py) rents independent GPUs through Modal.

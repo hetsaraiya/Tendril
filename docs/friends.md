@@ -135,8 +135,11 @@ model=unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B
 tendril join --invite --name east --max-memory 16GiB --prefetch "$model"
 ```
 
-The worker reads the headers of all shards, then requests byte ranges for
-whole tensors over 10 MiB in its assigned blocks. It uses the standard
+The worker reads up to four shard headers at once, then fetches up to
+six ranges at once for tensors over 10 MiB in its assigned blocks. Nearby
+tensors share a request. This can download and discard up to 1 MiB
+between them. If a transfer breaks, the worker resumes at the first
+unfinished tensor. It uses the standard
 llama.cpp b13733 cache. A SHA-256 receipt verifies the local copy before
 reuse. The first download trusts HTTPS and the selected public revision.
 No Hugging Face token is sent. Smaller tensors, other cache misses and

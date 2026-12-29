@@ -3,18 +3,32 @@
 //! loads any tensors which the engine does not find in its cache.
 
 use anyhow::{ensure, Context, Result};
+use axum::body::Bytes;
 use futures::{stream, StreamExt, TryStreamExt};
 use reqwest::{header, Client, StatusCode};
 use sha2::{Digest, Sha256};
 use std::hash::Hasher;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tempfile::NamedTempFile;
 use tendril_core::model::gguf::{self, GgufHeader};
 use tendril_engines::{engines::llamacpp::cacheable_block, hf};
-use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc;
+
+/// Tensor requests in flight. Each one uses its own connection and holds at
+/// most `(QUEUE + 2) * BLOCK` of weights, about 10 MiB for all of them.
+const STREAMS: usize = 6;
+const QUEUE: usize = 4;
+const BLOCK: usize = 256 << 10;
+/// Shard headers and saved tensors to read at once.
+const HEADERS: usize = 4;
+const CHECKS: usize = 3;
+/// Read through and discard this much between two tensors instead of sending
+/// another request. Eligible tensors exceed 10 MiB, so this adds under 10%.
+const GAP: u64 = 1 << 20;
 
 #[derive(Clone, Debug)]
 pub struct Source(Vec<String>);
@@ -52,6 +66,7 @@ impl FromStr for Source {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Span<'a> {
     url: &'a str,
     start: u64,
@@ -94,25 +109,73 @@ fn assigned<'a>(
     Ok(spans)
 }
 
+/// Join tensors which are close together in one shard into single requests.
+/// Always keep a tensor whole, even if it is larger than `limit`.
+fn group(mut spans: Vec<Span<'_>>, limit: u64) -> Vec<Vec<Span<'_>>> {
+    spans.sort_by_key(|s| (s.url, s.start));
+    let mut groups: Vec<Vec<Span>> = Vec::new();
+    for s in spans {
+        if let Some(open) = groups.last_mut() {
+            let (first, last) = (open[0], open[open.len() - 1]);
+            if first.url == s.url
+                && s.start > last.end
+                && s.start - last.end - 1 <= GAP
+                && s.end - first.start < limit
+            {
+                open.push(s);
+                continue;
+            }
+        }
+        groups.push(vec![s]);
+    }
+    groups
+}
+
+/// Use enough requests to keep every connection busy until the end, without
+/// paying for more round trips than the transfer needs.
+fn request_limit(total: u64) -> u64 {
+    (total / (STREAMS as u64 * 4)).clamp(32 << 20, 256 << 20)
+}
+
 impl Source {
     pub(crate) async fn prime(
         &self,
         cache: &Path,
         layers: (u64, u64),
         budget: u64,
-        progress: impl Fn(u64, u64),
+        progress: impl Fn(u64, u64) + Sync,
     ) -> Result<()> {
         // No HF_TOKEN, cookies, custom repository endpoint, or URLs from the
         // invitation. Avoid a fixed total timeout on home internet links.
+        // HTTP/2 would put all ranges on one connection, where a single lost
+        // packet or a per-connection limit slows every download.
         let client = Client::builder()
             .https_only(true)
+            .http1_only()
             .connect_timeout(Duration::from_secs(15))
             .read_timeout(Duration::from_secs(75))
             .build()?;
+        self.fill(&client, cache, layers, budget, progress).await
+    }
+
+    async fn fill(
+        &self,
+        client: &Client,
+        cache: &Path,
+        layers: (u64, u64),
+        budget: u64,
+        progress: impl Fn(u64, u64) + Sync,
+    ) -> Result<()> {
         let mut spans = Vec::new();
         let mut total = 0u64;
-        for url in &self.0 {
-            let header = retry(|| hf::gguf_header_with(&client, url)).await
+        let headers: Vec<_> = self
+            .0
+            .iter()
+            .map(|url| async move { (url, retry(|| hf::gguf_header_with(client, url)).await) })
+            .collect();
+        let mut headers = stream::iter(headers).buffered(HEADERS);
+        while let Some((url, header)) = headers.next().await {
+            let header = header
                 .map_err(|_| anyhow::anyhow!("cannot read the pinned public GGUF header. Check --prefetch or join without it"))?;
             for span in assigned(url, &header, layers)? {
                 total = total
@@ -125,23 +188,103 @@ impl Source {
                 spans.push(span);
             }
         }
-        let rpc = cache.join("rpc");
-        let index = cache.join("prefetch");
-        tokio::fs::create_dir_all(&rpc).await?;
-        tokio::fs::create_dir_all(&index).await?;
-        let mut done = 0;
-        progress(done, total);
-        let downloads: Vec<_> = spans
-            .iter()
-            .map(|s| retry(|| cache_span(&client, s, &rpc, &index)))
-            .collect();
-        let mut pending = stream::iter(downloads).buffer_unordered(3);
-        while let Some(size) = pending.try_next().await? {
-            done += size;
-            progress(done, total);
+        let store = Store {
+            rpc: cache.join("rpc"),
+            index: cache.join("prefetch"),
+        };
+        tokio::fs::create_dir_all(&store.rpc).await?;
+        tokio::fs::create_dir_all(&store.index).await?;
+        let done = AtomicU64::new(0);
+        progress(0, total);
+        let saved = |size| {
+            let before = done.fetch_add(size, Ordering::Relaxed);
+            progress(before + size, total);
+        };
+        // Download what is clearly missing while hashing the saved files,
+        // then replace any damaged ones.
+        let (mut missing, mut kept) = (Vec::new(), Vec::new());
+        for span in spans {
+            match store.entry(&span).await {
+                Some(entry) => kept.push((span, entry)),
+                None => missing.push(span),
+            }
         }
-        Ok(())
+        let (_, damaged) = tokio::try_join!(
+            download_all(client, missing, &store, &saved),
+            damaged(kept, &saved)
+        )?;
+        download_all(client, damaged, &store, &saved).await
     }
+}
+
+/// Hash saved files and return the ones to fetch again.
+async fn damaged<'a>(
+    kept: Vec<(Span<'a>, Entry)>,
+    saved: &(impl Fn(u64) + Sync),
+) -> Result<Vec<Span<'a>>> {
+    let checks: Vec<_> = kept
+        .into_iter()
+        .map(|(span, entry)| async move { (span, entry.intact().await) })
+        .collect();
+    let mut checks = stream::iter(checks).buffer_unordered(CHECKS);
+    let mut damaged = Vec::new();
+    while let Some((span, intact)) = checks.next().await {
+        if intact {
+            saved(span.size());
+        } else {
+            damaged.push(span);
+        }
+    }
+    Ok(damaged)
+}
+
+async fn download_all(
+    client: &Client,
+    spans: Vec<Span<'_>>,
+    store: &Store,
+    saved: &(impl Fn(u64) + Sync),
+) -> Result<()> {
+    let limit = request_limit(spans.iter().map(Span::size).sum());
+    let downloads: Vec<_> = group(spans, limit)
+        .into_iter()
+        .map(|g| download(client, g, store, saved))
+        .collect();
+    stream::iter(downloads)
+        .buffer_unordered(STREAMS)
+        .try_collect()
+        .await
+}
+
+/// Finish a group. A dropped connection resumes at the first tensor which is
+/// not saved yet, and every tensor gets as many attempts as it would alone.
+async fn download(
+    client: &Client,
+    group: Vec<Span<'_>>,
+    store: &Store,
+    saved: &(impl Fn(u64) + Sync),
+) -> Result<()> {
+    let mut next = 0;
+    let mut attempt = 0;
+    loop {
+        let before = next;
+        let result = fetch(client, &group[next..], store, |size| {
+            next += 1;
+            saved(size);
+        })
+        .await;
+        if next > before {
+            attempt = 0;
+        }
+        match result {
+            Err(error) if attempt < 3 && transient(&error) => backoff(attempt).await,
+            result => return result,
+        }
+        attempt += 1;
+    }
+}
+
+async fn backoff(attempt: u32) {
+    tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
 }
 
 /// Keep the already verified files if the CDN drops one request on a
@@ -154,7 +297,7 @@ where
     for attempt in 0..=3 {
         match op().await {
             Err(error) if attempt < 3 && transient(&error) => {
-                tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
+                backoff(attempt).await;
             }
             result => return result,
         }
@@ -196,37 +339,130 @@ fn fingerprints(path: &Path) -> Result<(String, String)> {
     ))
 }
 
-async fn cached(rpc: &Path, receipt: &Path, size: u64) -> bool {
-    let Ok(text) = tokio::fs::read_to_string(receipt).await else {
-        return false;
-    };
-    let Some((name, sha)) = text.split_once(' ') else {
-        return false;
-    };
-    if name.len() != 16 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
-    let file = rpc.join(name);
-    if !tokio::fs::metadata(&file)
-        .await
-        .is_ok_and(|meta| meta.is_file() && meta.len() == size)
-    {
-        return false;
-    }
-    matches!(tokio::task::spawn_blocking(move || fingerprints(&file)).await,
-        Ok(Ok((id, sum))) if id == name && sum == sha)
+/// Upstream's cache directory and our receipts for the files in it.
+struct Store {
+    rpc: PathBuf,
+    index: PathBuf,
 }
 
-async fn cache_span(client: &Client, s: &Span<'_>, rpc: &Path, index: &Path) -> Result<u64> {
-    let range = format!("bytes={}-{}", s.start, s.end);
-    let identity = Sha256::digest(format!("{} {range}", s.url));
-    let receipt = index.join(format!("{identity:x}"));
-    if cached(rpc, &receipt, s.size()).await {
-        return Ok(s.size());
+struct Entry {
+    file: PathBuf,
+    name: String,
+    sha: String,
+}
+
+impl Store {
+    fn receipt(&self, s: &Span<'_>) -> PathBuf {
+        let identity = Sha256::digest(format!("{} bytes={}-{}", s.url, s.start, s.end));
+        self.index.join(format!("{identity:x}"))
     }
-    let mut response = client
-        .get(s.url)
-        .header(header::RANGE, range)
+
+    /// Find a saved file with a plausible receipt. Its contents are unchecked.
+    async fn entry(&self, s: &Span<'_>) -> Option<Entry> {
+        let text = tokio::fs::read_to_string(self.receipt(s)).await.ok()?;
+        let (name, sha) = text.split_once(' ')?;
+        if name.len() != 16 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let file = self.rpc.join(name);
+        let meta = tokio::fs::metadata(&file).await.ok()?;
+        (meta.is_file() && meta.len() == s.size()).then(|| Entry {
+            file,
+            name: name.to_owned(),
+            sha: sha.to_owned(),
+        })
+    }
+
+    /// Hash one tensor while writing it. If the sender goes away early,
+    /// because the request failed or was cancelled, remove the partial file.
+    fn save(
+        &self,
+        s: &Span<'_>,
+        mut blocks: mpsc::Receiver<Vec<u8>>,
+    ) -> impl FnOnce() -> Result<()> + Send + 'static {
+        let (rpc, index, receipt) = (self.rpc.clone(), self.index.clone(), self.receipt(s));
+        let mut remaining = s.size();
+        move || {
+            let mut temp = NamedTempFile::new_in(&rpc)?;
+            let mut name = fnv::FnvHasher::default();
+            let mut sha = Sha256::new();
+            while let Some(block) = blocks.blocking_recv() {
+                remaining = remaining
+                    .checked_sub(block.len() as u64)
+                    .context("excess tensor data")?;
+                temp.write_all(&block)?;
+                name.write(&block);
+                sha.update(&block);
+            }
+            if remaining != 0 {
+                return Err(incomplete());
+            }
+            let name = format!("{:016x}", name.finish());
+            temp.persist(rpc.join(&name))?;
+            let mut record = NamedTempFile::new_in(index)?;
+            write!(record, "{name} {:x}", sha.finalize())?;
+            record.persist(receipt)?;
+            Ok(())
+        }
+    }
+}
+
+impl Entry {
+    async fn intact(self) -> bool {
+        matches!(tokio::task::spawn_blocking(move || fingerprints(&self.file)).await,
+            Ok(Ok((id, sum))) if id == self.name && sum == self.sha)
+    }
+}
+
+fn incomplete() -> anyhow::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        "incomplete tensor download",
+    )
+    .into()
+}
+
+struct Body {
+    response: reqwest::Response,
+    part: Bytes,
+}
+
+impl Body {
+    /// Up to `max` bytes, or None at the end of the response.
+    async fn next(&mut self, max: u64) -> Result<Option<Bytes>> {
+        while self.part.is_empty() {
+            match self
+                .response
+                .chunk()
+                .await
+                .map_err(reqwest::Error::without_url)?
+            {
+                Some(part) => self.part = part,
+                None => return Ok(None),
+            }
+        }
+        let n = max.min(self.part.len() as u64) as usize;
+        Ok(Some(self.part.split_to(n)))
+    }
+}
+
+/// Fetch a sorted group with one request and save its tensors in order.
+async fn fetch(
+    client: &Client,
+    group: &[Span<'_>],
+    store: &Store,
+    mut saved: impl FnMut(u64),
+) -> Result<()> {
+    let whole = Span {
+        end: group[group.len() - 1].end,
+        ..group[0]
+    };
+    let response = client
+        .get(whole.url)
+        .header(
+            header::RANGE,
+            format!("bytes={}-{}", whole.start, whole.end),
+        )
         .header(header::ACCEPT_ENCODING, "identity")
         .send()
         .await
@@ -238,48 +474,64 @@ async fn cache_span(client: &Client, s: &Span<'_>, rpc: &Path, index: &Path) -> 
                 .headers()
                 .get(header::CONTENT_RANGE)
                 .and_then(|h| h.to_str().ok())
-                .is_some_and(|r| s.matches(r))
-            && response.content_length().is_none_or(|n| n == s.size()),
+                .is_some_and(|r| whole.matches(r))
+            && response.content_length().is_none_or(|n| n == whole.size()),
         "model source did not return the requested tensor range (HTTP {})",
         response.status()
     );
-    let temp = NamedTempFile::new_in(rpc)?;
-    let writer = tokio::fs::File::from_std(temp.reopen()?);
-    let mut writer = tokio::io::BufWriter::with_capacity(256 << 10, writer);
-    let mut remaining = s.size();
-    while let Some(part) = response
-        .chunk()
-        .await
-        .map_err(reqwest::Error::without_url)?
-    {
-        remaining = remaining
-            .checked_sub(part.len() as u64)
-            .context("excess tensor data")?;
-        writer.write_all(&part).await?;
+    let mut body = Body {
+        response,
+        part: Bytes::new(),
+    };
+    let mut at = whole.start;
+    for s in group {
+        while at < s.start {
+            let skipped = body.next(s.start - at).await?.ok_or_else(incomplete)?;
+            at += skipped.len() as u64;
+        }
+        let (blocks, queue) = mpsc::channel(QUEUE);
+        let writer = tokio::task::spawn_blocking(store.save(s, queue));
+        let received: Result<()> = async {
+            let mut block = Vec::with_capacity(BLOCK);
+            while at <= s.end {
+                let room = (s.end + 1 - at).min((BLOCK - block.len()) as u64);
+                let part = body.next(room).await?.ok_or_else(incomplete)?;
+                at += part.len() as u64;
+                block.extend_from_slice(&part);
+                if block.len() < BLOCK && at <= s.end {
+                    continue;
+                }
+                // Check the end of the response before the writer can
+                // complete the last tensor.
+                if at > whole.end {
+                    ensure!(body.next(1).await?.is_none(), "excess tensor data");
+                }
+                let full = std::mem::replace(&mut block, Vec::with_capacity(BLOCK));
+                if blocks.send(full).await.is_err() {
+                    break; // The writer returns its own error below.
+                }
+            }
+            Ok(())
+        }
+        .await;
+        drop(blocks);
+        let written = writer.await?;
+        received?;
+        written?;
+        saved(s.size());
     }
-    if remaining != 0 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::UnexpectedEof,
-            "incomplete tensor download",
-        )
-        .into());
-    }
-    writer.flush().await?;
-    drop(writer);
-    let path = temp.path().to_owned();
-    let (name, sha) = tokio::task::spawn_blocking(move || fingerprints(&path)).await??;
-    temp.persist(rpc.join(&name))?;
-    let mut record = NamedTempFile::new_in(index)?;
-    write!(record, "{name} {sha}")?;
-    record.persist(receipt)?;
-    Ok(s.size())
+    Ok(())
 }
 
 #[cfg(test)]
+mod origin;
+
+#[cfg(test)]
 mod tests {
+    use super::origin::{self, Link, Origin};
     use super::*;
     use tendril_core::model::gguf::GgufTensor;
-    use tokio::io::AsyncReadExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const REV: &str = "1add221a5ea6c047fcf1eaaf2d247939d7cf8849";
 
@@ -357,13 +609,89 @@ mod tests {
         format!("http://{addr}/test")
     }
 
+    #[test]
+    fn close_tensors_share_bounded_requests() {
+        let span = |url, start, end| Span { url, start, end };
+        let ranges = |spans, limit| -> Vec<_> {
+            group(spans, limit)
+                .iter()
+                .map(|g| (g[0].start, g[g.len() - 1].end, g.len()))
+                .collect()
+        };
+        // Unsorted input, touching ranges, the widest allowed gap, one more.
+        let spans = vec![
+            span("a", 10, 19),
+            span("a", 0, 9),
+            span("a", 20 + GAP, 29 + GAP),
+            span("a", 31 + 2 * GAP, 40 + 2 * GAP),
+            span("b", 41 + 2 * GAP, 50 + 2 * GAP),
+        ];
+        assert_eq!(
+            ranges(spans, u64::MAX),
+            [
+                (0, 29 + GAP, 3),
+                (31 + 2 * GAP, 40 + 2 * GAP, 1),
+                (41 + 2 * GAP, 50 + 2 * GAP, 1),
+            ]
+        );
+        // The limit closes groups but never splits a tensor.
+        let spans = vec![span("a", 0, 9), span("a", 10, 19), span("a", 20, 99)];
+        assert_eq!(ranges(spans, 20), [(0, 19, 2), (20, 99, 1)]);
+        // Overlapping tensors in a malformed file stay separate.
+        let spans = vec![span("a", 0, 9), span("a", 9, 12), span("a", 0, 9)];
+        assert_eq!(ranges(spans, 100), [(0, 9, 1), (0, 9, 1), (9, 12, 1)]);
+        assert!(ranges(vec![], 100).is_empty());
+        // A 4 GiB share of 256 tensors needs 26 requests, not 256.
+        let spans: Vec<_> = (0..256)
+            .map(|i| {
+                span(
+                    "a",
+                    i * ((16 << 20) + 4096),
+                    i * ((16 << 20) + 4096) + (16 << 20) - 1,
+                )
+            })
+            .collect();
+        let limit = request_limit(spans.iter().map(Span::size).sum());
+        assert_eq!(group(spans, limit).len(), 26);
+    }
+
+    fn store(root: &Path) -> Result<Store> {
+        let store = Store {
+            rpc: root.join("rpc"),
+            index: root.join("prefetch"),
+        };
+        std::fs::create_dir_all(&store.rpc)?;
+        std::fs::create_dir_all(&store.index)?;
+        Ok(store)
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The names and contents b13733 looks up, computed independently.
+    fn check_files(rpc: &Path, tensors: impl Iterator<Item = Vec<u8>>) {
+        let mut names = Vec::new();
+        for data in tensors {
+            let mut hash = fnv::FnvHasher::default();
+            hash.write(&data);
+            let name = format!("{:016x}", hash.finish());
+            assert!(std::fs::read(rpc.join(&name)).unwrap() == data);
+            names.push(name);
+        }
+        names.sort();
+        assert_eq!(files(rpc), names);
+    }
+
     #[tokio::test]
     async fn b13733_file_format_and_cached_reuse() -> Result<()> {
         let tmp = tempfile::tempdir()?;
-        let rpc = tmp.path().join("rpc");
-        let index = tmp.path().join("index");
-        std::fs::create_dir(&rpc)?;
-        std::fs::create_dir(&index)?;
+        let store = store(tmp.path())?;
         let client = Client::builder().no_proxy().build()?;
         let url = fixture("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/10\r\nContent-Length: 5\r\n\r\nhello").await;
         let s = Span {
@@ -371,29 +699,220 @@ mod tests {
             start: 5,
             end: 9,
         };
-        assert_eq!(cache_span(&client, &s, &rpc, &index).await?, 5);
-        let path = rpc.join("a430d84680aabd0b");
+        fetch(&client, &[s], &store, |size| assert_eq!(size, 5)).await?;
+        let path = store.rpc.join("a430d84680aabd0b");
         assert_eq!(std::fs::read(&path)?, b"hello");
-        // The fixture has closed. Reuse must succeed without fetching.
-        assert_eq!(cache_span(&client, &s, &rpc, &index).await?, 5);
-        std::fs::write(path, "wrong")?;
-        assert!(cache_span(&client, &s, &rpc, &index).await.is_err());
+        // Earlier versions wrote the same receipt, so their caches still hit.
+        let receipt = store
+            .index
+            .join(format!("{:x}", Sha256::digest(format!("{url} bytes=5-9"))));
+        assert_eq!(
+            std::fs::read_to_string(receipt)?,
+            "a430d84680aabd0b 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+        assert!(store.entry(&s).await.unwrap().intact().await);
+        std::fs::write(&path, "wrong")?;
+        assert!(!store.entry(&s).await.unwrap().intact().await);
+        std::fs::write(path, "size")?;
+        assert!(store.entry(&s).await.is_none());
         Ok(())
     }
 
     #[tokio::test]
     async fn ignored_truncated_or_wrong_ranges_never_enter_the_cache() -> Result<()> {
         let tmp = tempfile::tempdir()?;
+        let store = store(tmp.path())?;
         let client = Client::builder().no_proxy().build()?;
         for reply in [
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde",
             "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-4/10\r\nContent-Length: 5\r\n\r\nabcde",
             "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/10\r\nContent-Length: 5\r\n\r\nab",
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/10\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nabcdef\r\n0\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/10\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n",
         ] {
             let url = fixture(reply).await;
             let span = Span { url: &url, start: 5, end: 9 };
-            assert!(cache_span(&client, &span, tmp.path(), tmp.path()).await.is_err());
-            assert_eq!(std::fs::read_dir(tmp.path())?.count(), 0);
+            assert!(fetch(&client, &[span], &store, |_| ()).await.is_err());
+            assert!(files(&store.rpc).is_empty() && files(&store.index).is_empty());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn grouped_download_matches_every_tensor_and_repairs_damage() -> Result<()> {
+        // Two shards of three tensors just over the 10 MiB cutoff.
+        let size = (10 << 20) + 4004; // needs padding
+        let model = vec![
+            origin::shard(0, 3, size, 100),
+            origin::shard(3, 3, size, 100),
+        ];
+        let origin = Origin::start(model, Link::default()).await;
+        let source = Source(origin.urls());
+        let client = Client::builder().no_proxy().build()?;
+        let tmp = tempfile::tempdir()?;
+        let rpc = tmp.path().join("rpc");
+        let seen = std::sync::Mutex::new(Vec::new());
+        let fill = |budget| {
+            seen.lock().unwrap().clear();
+            source.fill(&client, tmp.path(), (0, 6), budget, |done, total| {
+                assert_eq!(total, 6 * size);
+                seen.lock().unwrap().push(done / size);
+            })
+        };
+        assert!(fill(6 * size - 1).await.is_err());
+        assert!(origin.take_ranges().is_empty());
+
+        fill(6 * size).await?;
+        assert_eq!(origin.take_ranges().len(), 2);
+        assert_eq!(*seen.lock().unwrap(), [0, 1, 2, 3, 4, 5, 6]);
+        check_files(&rpc, origin.tensors());
+
+        fill(6 * size).await?;
+        assert!(origin.take_ranges().is_empty());
+        assert_eq!(*seen.lock().unwrap(), [0, 1, 2, 3, 4, 5, 6]);
+
+        // Same length but different contents, and a missing file.
+        let names = files(&rpc);
+        let mut data = std::fs::read(rpc.join(&names[1]))?;
+        data[size as usize / 2] ^= 1;
+        std::fs::write(rpc.join(&names[1]), data)?;
+        std::fs::remove_file(rpc.join(&names[4]))?;
+        fill(6 * size).await?;
+        let ranges = origin.take_ranges();
+        assert_eq!(ranges.len(), 2);
+        assert!(ranges.iter().all(|(start, end)| end - start + 1 == size));
+        assert_eq!(*seen.lock().unwrap(), [0, 1, 2, 3, 4, 5, 6]);
+        check_files(&rpc, origin.tensors());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn dropped_group_resumes_at_the_first_unsaved_tensor() -> Result<()> {
+        let size = 300_000;
+        let origin = Origin::start(vec![origin::shard(0, 3, size, 100)], Link::default()).await;
+        let urls = origin.urls();
+        let start = origin::shard(0, 3, size, 100).tensors[0].0;
+        let step = (size + 100u64).next_multiple_of(32);
+        let spans: Vec<_> = (0..3)
+            .map(|i| Span {
+                url: &urls[0],
+                start: start + i * step,
+                end: start + i * step + size - 1,
+            })
+            .collect();
+        let tmp = tempfile::tempdir()?;
+        let store = store(tmp.path())?;
+        let client = Client::builder().no_proxy().build()?;
+        let done = AtomicU64::new(0);
+        origin.cut_next(step + size / 2);
+        download_all(&client, spans, &store, &|n| {
+            done.fetch_add(n, Ordering::Relaxed);
+        })
+        .await?;
+        let end = start + 2 * step + size - 1;
+        assert_eq!(origin.take_ranges(), [(start, end), (start + step, end)]);
+        assert_eq!(done.into_inner(), 3 * size);
+        check_files(&store.rpc, origin.tensors());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelled_download_leaves_only_whole_tensors() -> Result<()> {
+        let size = 11 << 20;
+        let link = Link {
+            per_connection: Some(40 << 20),
+            ..Default::default()
+        };
+        let origin = Origin::start(vec![origin::shard(0, 4, size, 100)], link).await;
+        let source = Source(origin.urls());
+        let client = Client::builder().no_proxy().build()?;
+        let tmp = tempfile::tempdir()?;
+        let rpc = tmp.path().join("rpc");
+        let (first, saved) = tokio::sync::oneshot::channel();
+        let first = std::sync::Mutex::new(Some(first));
+        {
+            let run = source.fill(&client, tmp.path(), (0, 4), 4 * size, |done, _| {
+                if done > 0 {
+                    if let Some(first) = first.lock().unwrap().take() {
+                        first.send(()).ok();
+                    }
+                }
+            });
+            tokio::select! {
+                _ = run => panic!("finished before it was cancelled"),
+                _ = async {
+                    saved.await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                } => (),
+            }
+        }
+        // Writers notice in their own threads.
+        for _ in 0..200 {
+            if files(&rpc).iter().all(|f| f.len() == 16) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let kept = files(&rpc);
+        assert!(!kept.is_empty() && kept.len() < 4, "{kept:?}");
+        assert!(kept.iter().all(|f| f.len() == 16), "{kept:?}");
+        assert_eq!(files(&tmp.path().join("prefetch")).len(), kept.len());
+
+        source
+            .fill(&client, tmp.path(), (0, 4), 4 * size, |_, _| ())
+            .await?;
+        check_files(&rpc, origin.tensors());
+        Ok(())
+    }
+
+    /// Paced local HTTP only. Run with an optimized test profile:
+    /// `CARGO_PROFILE_TEST_OPT_LEVEL=3 cargo test --locked -p tendril-cluster
+    /// --lib prefetch::tests::bench -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "benchmark, about 1 minute and 400 MB of temporary disk"]
+    async fn bench_cold_and_warm_setup() -> Result<()> {
+        const MIB: u64 = 1 << 20;
+        let rate = |mbit: u64| Some(mbit * 125_000);
+        // Name, shards, blocks per shard, tensor MiB, connection and total Mbit/s.
+        for (name, shards, blocks, size, per_connection, total) in [
+            ("many/conn-100", 1, 32, 12, rate(100), None),
+            ("many/conn-100/link-300", 1, 32, 12, rate(100), rate(300)),
+            ("many/link-300", 1, 32, 12, None, rate(300)),
+            ("large/conn-100", 1, 8, 48, rate(100), None),
+            ("shards/conn-100", 8, 4, 12, rate(100), None),
+            ("many/unpaced", 1, 32, 12, None, None),
+        ] {
+            let link = Link {
+                rtt: Duration::from_millis(if name == "many/unpaced" { 0 } else { 100 }),
+                per_connection,
+                total,
+            };
+            let model = (0..shards)
+                .map(|i| origin::shard(i * blocks, blocks, size * MIB, 4096))
+                .collect();
+            let origin = Origin::start(model, link).await;
+            let source = Source(origin.urls());
+            let client = Client::builder().no_proxy().build()?;
+            let tmp = tempfile::tempdir()?;
+            let bytes = shards * blocks * size * MIB;
+            for phase in ["cold", "warm"] {
+                let start = std::time::Instant::now();
+                source
+                    .fill(&client, tmp.path(), (0, shards * blocks), bytes, |_, _| ())
+                    .await?;
+                let seconds = start.elapsed().as_secs_f64();
+                let (requests, connections, sent) = origin.take_counts();
+                let ranges = origin.take_ranges().len();
+                println!(
+                    "{name:24} {phase} {seconds:7.2} s  tensor_requests={ranges:<3} http_requests={requests:<4} connections={connections:<3} body_bytes={sent}"
+                );
+            }
+        }
+        #[cfg(target_os = "linux")]
+        for line in std::fs::read_to_string("/proc/self/status")?.lines() {
+            if line.starts_with("VmHWM") {
+                println!("{line}");
+            }
         }
         Ok(())
     }
