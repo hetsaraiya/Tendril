@@ -451,12 +451,24 @@ memory use and answer through its local chat endpoint. The test checks
 for overlapping requests, complete layer coverage, nonzero physical
 buffers and relay traffic. A reference is compared by exact answer bytes.
 
-To compare initial host traffic, sum `ready_links[].sent_bytes` in each
-record. These are bytes sent by the coordinator when the model is ready.
-They exclude the members' internet downloads from Hugging Face. Check
-that the model, layer intervals, context, chat slots and outputs match
-before interpreting a reduction. Account for independent placements,
-GPU cold-start times and network variation when comparing load times.
+To compare initial host traffic offline, supply both records. For
+example, the Granite runs saved 1,081,677,785 host bytes (80.51%)
+with 21 matching answers.
+
+```bash
+results=tools/gpu_bench/results
+python3 tools/gpu_bench/friends_evidence.py "$results/friends-granite-prefetch-2026-12-29.json" \
+    --upload-baseline "$results/friends-granite-2026-12-29.json"
+```
+
+The comparison sums `ready_links[].sent_bytes` through model readiness.
+This includes protocol overhead and excludes member downloads from Hugging
+Face. Both records must pass validation and have the same model, layer
+assignments, budgets, context, slots, GPU types and allocation services.
+Every shared round must match in question, answer text and token count.
+If one run ended earlier, `matched_answers` covers only the common rounds.
+Check the build and library flags before attributing the difference to
+one change. Startup times also depend on placement and network conditions.
 
 ## Earlier private-cluster benchmarks
 

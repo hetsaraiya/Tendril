@@ -66,6 +66,45 @@ class FriendsEvidence(unittest.TestCase):
         self.assertEqual(sum(n["identity"]["direct_tensors"] for n in after["nodes"][1:]), 84)
         sent = [sum(link["sent_bytes"] for link in r["ready_links"]) for r in (before, after)]
         self.assertLess(sent[1], sent[0] * 0.20)
+        delta = summarize(after, upload_baseline=before)["upload_comparison"]
+        self.assertEqual(delta["matched_answers"], 21)
+        self.assertEqual(delta["saved_bytes"], 1081677785)
+        self.assertEqual(delta["saved_pct"], 80.51)
+        self.assertTrue(delta["same_tendril_build"])
+        self.assertNotIn("same_wan_files", delta)
+        reverse = summarize(before, upload_baseline=after)["upload_comparison"]
+        self.assertEqual(reverse["saved_bytes"], -delta["saved_bytes"])
+        self.assertLess(reverse["saved_pct"], 0)
+
+    def test_upload_comparison_rejects_unmatched_evidence(self):
+        record = read_record((RESULTS / "friends-granite-prefetch-2026-12-29.json").read_text())
+        for fault, message in (("split", "incompatible"), ("traffic", "both runs"),
+                               ("answer", "different replies"), ("fraction", "invalid traffic")):
+            baseline = copy.deepcopy(record)
+            if fault == "split":
+                baseline["layout"]["stages"][0]["layers"][1] += 1
+                baseline["layout"]["stages"][1]["layers"][0] += 1
+            elif fault == "traffic":
+                del baseline["ready_links"]
+            elif fault == "fraction":
+                baseline["ready_links"][0]["sent_bytes"] = 0.5
+            else:
+                baseline["nodes"][2]["answers"][-1]["tokens"] += 1
+            with self.subTest(fault), self.assertRaisesRegex(RuntimeError, message):
+                summarize(record, upload_baseline=baseline)
+
+    def test_upload_cli_reports_only_verified_comparisons(self):
+        script = Path(__file__).with_name("friends_evidence.py")
+        candidate = RESULTS / "friends-granite-prefetch-2026-12-29.json"
+        command = [sys.executable, str(script), str(candidate), "--upload-baseline"]
+        valid = subprocess.run([*command, RESULTS / "friends-granite-2026-12-29.json"],
+                               capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(valid.stdout)["upload_comparison"]["saved_pct"], 80.51)
+        invalid = subprocess.run([*command, RESULTS / "friends-bolt74-2026-12-29.json"],
+                                 capture_output=True, text=True, check=False)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertEqual(invalid.stdout, "")
+        self.assertNotIn("bolt74", invalid.stderr)
 
     def test_detached_evidence_must_be_complete_and_consistent(self):
         body = json.dumps(self.record, sort_keys=True)

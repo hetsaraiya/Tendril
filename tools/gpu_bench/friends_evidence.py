@@ -38,7 +38,37 @@ def read_record(raw):
     return full[0]
 
 
-def summarize(record):
+def _compare_upload(before, after, current):
+    """Compare traffic at readiness only, even if the runs have different lengths."""
+    baseline = summarize(before)
+    require("host_bytes_until_ready" in baseline and "host_bytes_until_ready" in current,
+            "both runs need traffic at readiness")
+    fields = ("model_sha256", "projector_sha256", "files", "context", "slots", "weights", "stages")
+    require(all(before["layout"].get(k) == after["layout"].get(k) for k in fields)
+            and before.get("provisioners") == after.get("provisioners"),
+            "incompatible models, deployment or split")
+    rounds = min(baseline["overlapping_rounds"], current["overlapping_rounds"])
+    for a, b in zip(before["nodes"], after["nodes"], strict=True):
+        left, right = a["identity"], b["identity"]
+        require(left["node"] == right["node"] and left["gpu"]["name"] == right["gpu"]["name"],
+                "different GPU assignments")
+        for x, y in zip(a["answers"][:rounds], b["answers"][:rounds], strict=True):
+            require(all(x[k] == y[k] for k in ("question", "digest", "tokens")), "different replies")
+    original = baseline["host_bytes_until_ready"]
+    saved = original - current["host_bytes_until_ready"]
+    change = {
+        "baseline_bytes": original,
+        "saved_bytes": saved,
+        "saved_pct": round(100 * saved / original, 2),
+        "matched_answers": rounds * len(after["nodes"]),
+        "same_tendril_build": before["nodes"][0]["identity"]["binary"] == after["nodes"][0]["identity"]["binary"],
+    }
+    if "wan_files" in before or "wan_files" in after:
+        change["same_wan_files"] = before.get("wan_files") == after.get("wan_files")
+    return change
+
+
+def summarize(record, *, upload_baseline=None):
     require(record.get("verified") is True, "incomplete run")
     validate(record, pair=record.get("participants") == 2)
     layout = record["layout"]
@@ -75,20 +105,25 @@ def summarize(record):
         links = record["ready_links"]
         final = {m["name"]: m["sent_bytes"] for m in nodes[0]["identity"]["links"]}
         require(len(links) == len(final) and {m["name"] for m in links} == set(final)
-                and all(m["connection"] == "relay" and 0 < m["sent_bytes"] <= final[m["name"]] for m in links),
+                and all(m["connection"] == "relay" and type(m["sent_bytes"]) is int
+                        and 0 < m["sent_bytes"] <= final[m["name"]] for m in links),
                 "invalid traffic at readiness")
         result["host_bytes_until_ready"] = sum(m["sent_bytes"] for m in links)
+    if upload_baseline is not None:
+        result["upload_comparison"] = _compare_upload(upload_baseline, record, result)
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", type=Path, help="JSON result or private log (default stdin)")
+    parser.add_argument("--upload-baseline", type=Path, help="compare host bytes against a verified run of the same split")
     args = parser.parse_args()
-    raw = args.path.read_text() if args.path else sys.stdin.read()
     try:
-        print(json.dumps(summarize(read_record(raw)), indent=2))
-    except (KeyError, ValueError, RuntimeError, TypeError, IndexError) as exc:
+        raw = args.path.read_text() if args.path else sys.stdin.read()
+        baseline = read_record(args.upload_baseline.read_text()) if args.upload_baseline else None
+        print(json.dumps(summarize(read_record(raw), upload_baseline=baseline), indent=2))
+    except (KeyError, ValueError, RuntimeError, TypeError, IndexError, OSError) as exc:
         # Never echo an untrusted log, including de-serialization errors.
         parser.exit(1, f"Incomplete or inconsistent benchmark evidence ({type(exc).__name__}).\n")
 
