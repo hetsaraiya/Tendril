@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 FILES = ("friends_guest.py", "friends_run.py", "worker.py", "models.json")
 JOB_SECONDS = 480
 CAPACITY_SECONDS = 1920
+BOLT_STUDY_SECONDS = 2700
 QUEUE_SECONDS = 1200
 TERMINAL = {"failed", "stopped", "completed", "deleted"}
 
@@ -37,7 +38,7 @@ def package(binary_dir, dest):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def command(remote, digest, *, capacity=False):
+def command(remote, digest, *, capacity=False, compare=False):
     # The mounted drive is shared with the teamspace. Verify a private copy
     # before extracting or executing it. No session material on the command line.
     require(bool(re.fullmatch(r"uploads/tendril-[0-9a-f]{24}\.tar\.gz", remote)), "unexpected path")
@@ -51,7 +52,13 @@ cp /teamspace/{remote} peer.tar.gz
 echo '{digest}  peer.tar.gz' | sha256sum --check --status
 tar -xzf peer.tar.gz
 python3 -u friends_guest.py"""
-    return f"timeout -k 5s {CAPACITY_SECONDS if capacity else JOB_SECONDS}s sh -c {shlex.quote(script)}"
+    return f"timeout -k 5s {job_seconds(capacity, compare)}s sh -c {shlex.quote(script)}"
+
+
+def job_seconds(capacity, compare):
+    if capacity and compare:
+        return BOLT_STUDY_SECONDS
+    return CAPACITY_SECONDS if capacity or compare else JOB_SECONDS
 
 
 def select_space(spaces):
@@ -90,7 +97,7 @@ def check_cloud(member, region, confirmed_account=False, *, turn=0, vision=False
 def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False, vision=False):
     # Only one job. A fresh SDK log tail may include previous rounds.
     # Number each record and send one cumulative snapshot per round.
-    deadline = time.monotonic() + (CAPACITY_SECONDS + QUEUE_SECONDS if capacity or compare else JOB_SECONDS)
+    deadline = time.monotonic() + job_seconds(capacity, compare) + (QUEUE_SECONDS if capacity or compare else 0)
     answers = []
     region = None
     errors = 0
@@ -145,7 +152,8 @@ def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False, vision=
 
 
 def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, compare=False, wan=False):
-    require(case in ("", "bolt74_iq3", "qwen4") and not (case and compare), "unsupported independent test")
+    require(case in ("", "bolt74_iq3", "qwen4") and not (compare and (case == "qwen4" or wan)),
+            "unsupported independent test")
     require(not wan or case, "WAN client requires a capacity model")
     capacity = bool(case)
     vision = case == "qwen4"
@@ -156,6 +164,9 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
         digest = package(binary_dir, archive)
         space.upload_file(str(archive), remote_path=remote, progress_bar=False, cloud_account=cloud_id)
         stack.callback(space.delete_file, remote, cloud_account=cloud_id)
+        # A preempted host cannot inherit the original group's connections.
+        # Let exactly one allocation start model preparation.
+        mailbox.put(True, partition="start")
         call = coordinator.spawn(vision, False, capacity, capacity, case, mailbox, compare=compare, wan=wan)
         job = None
         try:
@@ -166,10 +177,10 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
                     "expected a private relay invitation")
             if capacity:
                 config = {**config, "case": case}
-            elif compare:
+            if compare:
                 config = {**config, "compare": True}
             job = jobs.run(name=name, teamspace=space, cloud_account=cloud_id,
-                           command=command(remote, digest, capacity=capacity or compare),
+                           command=command(remote, digest, capacity=capacity, compare=compare),
                            image="python:3.12-trixie", machine="lit-l4-1", num_machines=1,
                            max_run_attempts=1, keep_minutes=0, interruptible=False,
                            secrets={"TENDRIL_ROUND": json.dumps(config)})

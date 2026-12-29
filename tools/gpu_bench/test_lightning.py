@@ -54,6 +54,39 @@ class PlacementProfiles(unittest.TestCase):
         self.assertEqual(script["capacity_limits"]("bolt74_iq3", False), (1920, 2340))
         self.assertEqual(script["capacity_limits"]("granite", False), (660, 840))
 
+    def test_preempted_roles_fail_before_downloading_or_consuming_chat_messages(self):
+        script, _ = self.load("lightning-bolt-study")
+        queue = Mock()
+        queue.get.return_value = None
+        with patch.dict(script["coordinator"].__globals__, prepare=Mock()) as namespace, patch("builtins.print"):
+            result = script["coordinator"](False, False, True, True, "bolt74_iq3", queue, compare=True)
+            self.assertFalse(result["verified"])
+            self.assertEqual(result["detail"], "host allocation already consumed")
+            queue.get.assert_called_once_with(block=False, partition="start")
+            queue.put.assert_any_call(True, partition="closed")
+            queue.reset_mock()
+            self.assertFalse(script["guest"](queue, 2))
+            queue.get.assert_called_once_with(block=False, partition="start-2")
+            namespace["prepare"].assert_not_called()
+
+    def test_four_large_deployments_have_a_distinct_bounded_profile(self):
+        script, limits = self.load("lightning-bolt-study", BENCH_A10_REGION="us-west")
+        self.assertEqual((limits["T4"]["timeout"], limits["A10"]["timeout"]), (3540, 2520))
+        self.assertEqual(limits["A10"]["region"], "us-west")
+        self.assertTrue(all(v["max_containers"] == 1 and v["retries"] == 0 for v in limits.values()))
+        options = {"lightning": True, "case": "bolt74_iq3", "series": True, "prefetch": True, "compare": True}
+        with patch.dict(os.environ, {"BENCH_BIN": "bin", "BENCH_WAN": "libs"}, clear=True), \
+                patch.object(lightning, "run_once", return_value={"verified": True}) as start, \
+                patch.object(sys, "path", sys.path.copy()), patch("builtins.print"):
+            for changes in ({"compare": False}, {"wan": True}, {"series": False}, {"prefetch": False},
+                            {"case": "qwen4", "vision": True}, {"pair": True}):
+                with self.subTest(changes), self.assertRaises(ValueError):
+                    script["main"](**{**options, **changes})
+            start.assert_not_called()
+            script["main"](**options)
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(start.call_args.kwargs, {"compare": True, "wan": False})
+
     def test_reject_mismatched_paid_job_flags_before_requesting_a_worker(self):
         script, _ = self.load("lightning-qwen4")
         with patch.dict(os.environ, {}, clear=True), patch.object(lightning, "run_once") as start:

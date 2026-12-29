@@ -438,6 +438,41 @@ or check it without cloud access, run the offline report from the repository roo
 python3 tools/gpu_bench/friends_wan.py --report tools/gpu_bench/results/friends-wan-2026-12-29.json
 ```
 
+### Does the speedup hold on Bolt 74B?
+
+We repeated the [four deployments on Bolt 74B UD-IQ3_XXS](../tools/gpu_bench/results/friends-bolt74-wan-2026-12-29.json)
+using one AWS T4, Google Cloud L4 and Oracle Cloud A10. Modal supplied
+the T4 and A10 and Lightning AI supplied the L4. The three machines
+stayed connected for all four deployments. The L4 held 41 blocks, the
+A10 held 36 and the T4 held 11. Link round trips at readiness were
+13–14 ms and 40–41 ms. The GPU weight buffers exceeded every card's
+physical memory in all four deployments.
+
+The two clients used the same 10 MiB weight lookup threshold. Each
+participant had a 2,048-token slot. All **40 replies** matched in text
+and token count. The five serial prompts had 23, 24, 56, 36 and 44
+tokens. Replies used 2–10 tokens.
+
+| New lengths, 10 matched pairs | Stock median | Patched median | Median time saved per pair | Least time saved |
+| --- | ---: | ---: | ---: | ---: |
+| First text | 10.354 s | 3.004 s | 70.8% | 68.8% |
+| Complete reply | 10.606 s | 3.341 s | 69.0% | 64.6% |
+
+The two passes saved 70.1% and 71.2% to first text, and 67.8% and
+69.6% for complete replies. On the four **repeated lengths**, median
+paired savings for a complete reply fell to 0.6%. One pair took 4.1%
+longer. The comparison excludes loading and the three simultaneous
+opening chats. It measures short questions on a split model. Long
+answers and single-GPU speed would require separate tests.
+
+The first two attempts ended when the controller stopped and when
+the A10 was reclaimed. The table uses only the subsequent complete
+session. To check the numbers offline, run the following.
+
+```bash
+python3 tools/gpu_bench/friends_wan.py --report tools/gpu_bench/results/friends-bolt74-wan-2026-12-29.json
+```
+
 ### A 31.56 GB model on three separate networks
 
 In the [two-provider Bolt 74B run](../tools/gpu_bench/results/friends-bolt74-lightning-2026-12-29.json),

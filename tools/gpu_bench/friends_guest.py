@@ -108,7 +108,7 @@ def main():
             if compare:
                 # Each load starts with a simultaneous round, followed by
                 # sequential host measurements. Ignore those extra requests.
-                result = join_round(node, 640, other_than=previous)
+                result = join_round(node, 1000 if case else 640, other_than=previous)
                 previous = result["deployment"]
                 result["turn"] = turn
             else:

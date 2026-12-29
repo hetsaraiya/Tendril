@@ -35,7 +35,9 @@ For slow network links, the host can opt into [the WAN client](docs/friends.md#r
 with `tendril setup --wan` and `tendril serve --friends 3 --wan …`.
 In a [controlled three-network trial](docs/friends.md#time-to-first-token-on-three-networks)
 with SmolLM2, the median wait for first text on new prompt lengths fell
-from 3.38 to 1.36 seconds. Repeated lengths saw little change.
+from 3.38 to 1.36 seconds. On [Bolt 74B](docs/friends.md#does-the-speedup-hold-on-bolt-74b)
+it fell from 10.35 to 3.00 seconds. Repeated lengths saw little change.
+Both comparisons used short replies on the same three GPUs within each study.
 
 For a pinned public GGUF, members can
 [download their assigned weights directly](docs/friends.md#reduce-the-hosts-upload)

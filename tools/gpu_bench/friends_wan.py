@@ -76,14 +76,21 @@ def release(host, proc):
     time.sleep(2)
 
 
-def compare(host, model, libraries, simultaneous, *, deadline):
+def compare(host, model, libraries, simultaneous, *, deadline, on_trial=None):
     """One session, four deployments. Use the same machines, prompts and build throughout."""
-    require(w.digest(model) == run.SLM["sha256"], "unexpected model file")
+    case = host.case or ""
+    require(case in ("", "bolt74_iq3"), "unknown comparison workload")
+    if case:
+        # w.weights verifies the full file when fetching it. A second 31 GB
+        # read here would change the page cache before the first deployment.
+        require(host.gpu and model.name in run.case_files(case, False), "unexpected capacity model")
+    else:
+        require(w.digest(model) == run.SLM["sha256"], "unexpected model file")
     trials = []
     for trial, kind in enumerate(ORDER):
         require(time.monotonic() < deadline, "insufficient time for another deployment")
         selected = select_client(host, kind, libraries)
-        layout = host.load(model, 180)
+        layout = host.load(model, min(620 if case else 180, deadline - time.monotonic()))
         files, proc = loaded_files(host, selected)
         ready_links = host.snapshot()["links"]
         deployment = host.status()["deployments"][0]["id"]
@@ -91,6 +98,8 @@ def compare(host, model, libraries, simultaneous, *, deadline):
         members = simultaneous(trial, deployment)
         record = {"layout": layout, "nodes": members, "ready_links": ready_links, "participants": 3,
                   "verified": True}
+        if case:
+            record.update(case=case, prefetch=True)
         if host.gpu:
             record["provisioners"] = ["Modal", "Lightning AI", "Modal"]
             run.validate(record)
@@ -109,6 +118,8 @@ def compare(host, model, libraries, simultaneous, *, deadline):
             print("Client sample", trial, index, answer["first_s"], answer["wall_s"], flush=True)
         require(host.snapshot()["requests"] == 3 + len(samples), "unexpected extra traffic")
         trials.append({"client": kind, "files": files, "group": record, "samples": samples})
+        if on_trial:
+            on_trial(trial, trials[-1])
         release(host, proc)
     return {"trials": trials, "cpu_only": not host.gpu, "verified": True}
 
@@ -117,27 +128,44 @@ def summarize(data, *, rehearsal=False):
     require(data.get("verified") is True and data.get("cpu_only") is rehearsal, "wrong evidence type")
     trials = data["trials"]
     require(tuple(t["client"] for t in trials) == ORDER, "missing or reordered trials")
+    case = trials[0]["group"].get("case", "")
+    require(case == "" or (case == "bolt74_iq3" and not rehearsal), "unsupported comparison")
+    context = run.CAPACITY[case]["ctx"] if case else 512
+    model_hash = next(iter(run.case_files(case, False).values())) if case else run.SLM["sha256"]
     hashes = {}
+    deployments = set()
+    host_end = 0.0
     answers, prompts, assignments, devices = [], [], [], []
     for t in trials:
         record, files = t["group"], t["files"]
         if not rehearsal:
             run.validate(record)
             require(record["provisioners"] == ["Modal", "Lightning AI", "Modal"], "wrong services")
+            east, west = record["nodes"][1:]
+            deployment = east.get("deployment")
+            require(isinstance(deployment, str) and deployment and deployment == west.get("deployment")
+                    and deployment not in deployments, "stale or inconsistent deployment")
+            deployments.add(deployment)
             devices.append([(m["identity"]["cloud"], m["identity"]["region"], m["identity"]["gpu"]["name"],
                              m["identity"]["binary"]) for m in record["nodes"]])
         require(set(files) == {"llama-server", *LIBRARIES} and
                 all(re.fullmatch("[0-9a-f]{64}", digest) for digest in files.values()), "missing library identity")
         require(hashes.setdefault(t["client"], files) == files, "inconsistent client files")
         layout = record["layout"]
-        require(layout["context"] == 512 and layout["slots"] == 3 and
-                layout["model_sha256"] == run.SLM["sha256"], "wrong workload")
+        require(record.get("case", "") == case and bool(record.get("prefetch")) == bool(case)
+                and layout["context"] == context and layout["slots"] == 3 and
+                layout["model_sha256"] == model_hash, "wrong workload")
         assignments.append([(s["machine"], s["layers"], s["weight_bytes"]) for s in layout["stages"]])
         replies = []
         for i, m in enumerate(record["nodes"]):
             require(len(m["answers"]) == 1, "expected one simultaneous round")
             run.check_answer(m["answers"][0], i)
             replies.append(m["answers"][0])
+        # All serial measurements and the first request of each opening
+        # round use one host clock. Allow for timestamps rounded to 0.1 ms.
+        for sample in [replies[0], *t["samples"]]:
+            require(sample["sent"] + 0.0002 >= host_end, "overlapping or replayed host request")
+            host_end = sample["sent"] + sample["wall_s"]
         lengths = []
         for sample, index in zip(t["samples"], SAMPLES, strict=True):
             question, prompt = PROMPTS[index]

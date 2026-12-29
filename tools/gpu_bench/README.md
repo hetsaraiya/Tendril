@@ -336,12 +336,49 @@ BENCH_FRIENDS=lightning-wan modal run tools/gpu_bench/friends_app.py --lightning
 python3 tools/gpu_bench/friends_wan.py --report "$work/study.log"
 ```
 
+To repeat this comparison with **Bolt 74B UD-IQ3_XXS**, use the
+three-machine budgets and text-only GGUF in the capacity trial below.
+The L4 prepares its first 41 blocks before joining. All four deployments
+run within one allocation. The T4 and A10 timeouts are 3,540 and
+2,520 seconds. The L4 command runs for at most 2,700 seconds plus
+provider startup. The series uses 2,048 tokens per slot and up to 32
+tokens per reply. Set a separate spending limit before renting GPUs.
+
+Set `llama_src` to the local llama.cpp Git repository containing b13733.
+The original comparison uses the client before the 1 MiB weight-cache
+change. To isolate inference changes, build that version for this test
+from commit `ef646f6`. Both clients will check weights above 10 MiB.
+Keep the L4 and A10 on their stock member download settings.
+
+```bash
+mkdir "$work/ten-mib"
+git archive ef646f6 tools/llama_rpc | tar -x -C "$work/ten-mib"
+bash "$work/ten-mib/tools/llama_rpc/build.sh" --wan-only "$llama_src" "$work/study-build"
+BENCH_WAN="$work/study-build/wan" BENCH_FRIENDS=lightning-bolt-study BENCH_A10_REGION=us-west \
+    modal run tools/gpu_bench/friends_app.py --lightning --series --case bolt74_iq3 \
+    --prefetch --compare > "$work/bolt-study.log"
+python3 tools/gpu_bench/friends_wan.py --report "$work/bolt-study.log"
+```
+
+The west region option uses the higher narrow placement rate. The controller
+must stay online to relay the independent worker's acknowledgments. Each
+completed deployment emits separate `FRIENDS_TRIAL` log fragments. They
+are diagnostic only. The verifier requires a complete four-deployment
+study and rejects overlapping serial requests and reused deployment IDs.
+If Modal [reclaims a GPU](https://modal.com/docs/guide/preemption),
+it can replay the function even with application retries disabled. The
+two-provider host and each worker consume their launch messages once,
+before downloading weights. A replacement cannot resume a comparison
+on different hardware. Check both providers for stopped jobs before
+starting another paid trial.
+
 The host starts four deployments in one group, in the order release,
 patched, patched, release. The runner checks the executable and both
 loaded libraries in the serving process. Each deployment starts with
 an overlapping request from every endpoint. Then the host asks five
 questions with different prompt lengths, followed by two repeats. Each
-question uses greedy sampling, seed 17, at most ten tokens and
+question uses greedy sampling, seed 17, a limit of ten generated tokens
+for SmolLM2 or 32 for Bolt and
 `cache_prompt=false`. Compare identical questions in the first two
 deployments and again in the last two. The report separates time to the
 first text chunk and time through the end of the stream. It rejects

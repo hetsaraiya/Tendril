@@ -1,0 +1,1260 @@
+{
+  "admitted_s": 657.354,
+  "cpu_only": false,
+  "elapsed_s": 1896.3,
+  "trials": [
+    {
+      "client": "release",
+      "files": {
+        "libggml-rpc.so": "f0a20c32f8d88b6636eae34dee618e386223319f1a4001fc319a9f01fdef22b8",
+        "libllama.so.1": "011e52764ab70605aba501824a34e57b70a41b93fdd9a4e3312755f855a504f7",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "case": "bolt74_iq3",
+        "layout": {
+          "buffers": [
+            "0.08.956.831 I load_tensors: offloaded 89/89 layers to GPU",
+            "0.08.956.868 I load_tensors:        CUDA0 model buffer size =  5501.27 MiB",
+            "0.08.956.870 I load_tensors: RPC0[127.0.0.1:30491] model buffer size = 12077.52 MiB",
+            "0.08.956.871 I load_tensors: RPC0[127.0.0.1:41377] model buffer size = 12092.70 MiB",
+            "1.42.488.867 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+            "1.42.514.388 I llama_kv_cache: RPC0[127.0.0.1:30491] KV buffer size =    24.00 MiB",
+            "1.42.597.955 I llama_kv_cache: RPC0[127.0.0.1:41377] KV buffer size =    18.00 MiB",
+            "1.51.430.334 I sched_reserve: RPC0[127.0.0.1:30491] compute buffer size =    60.23 MiB",
+            "1.51.430.348 I sched_reserve: RPC0[127.0.0.1:41377] compute buffer size =    60.23 MiB",
+            "1.51.430.349 I sched_reserve:      CUDA0 compute buffer size =    56.35 MiB"
+          ],
+          "context": 2048,
+          "files": {
+            "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5"
+          },
+          "load_s": 282.326,
+          "model": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf",
+          "model_sha256": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                41
+              ],
+              "machine": "east",
+              "memory_free": 14911799296,
+              "memory_needed": 14655777952,
+              "weight_bytes": 12664187520
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                41,
+                77
+              ],
+              "machine": "west",
+              "memory_free": 14911799296,
+              "memory_needed": 14672495766,
+              "weight_bytes": 12680109248
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                77,
+                88
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 7877723132,
+              "weight_bytes": 6208897216
+            }
+          ],
+          "vision": false,
+          "weights": 31553193984
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "Paris",
+                "correct": true,
+                "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+                "first_s": 99.6094,
+                "question": 0,
+                "sent": 1798551290.405,
+                "tokens": 2,
+                "wall_s": 127.1367
+              }
+            ],
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 2612084,
+                  "rtt_ms": 40.983,
+                  "sent_bytes": 280283750
+                },
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 3125867,
+                  "rtt_ms": 14.194,
+                  "sent_bytes": 292420992
+                }
+              ],
+              "memory_used_mib": 5759,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "Tokyo",
+                "correct": true,
+                "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+                "first_s": 127.082,
+                "question": 1,
+                "sent": 1798551290.4689,
+                "tokens": 2,
+                "wall_s": 129.0629
+              }
+            ],
+            "deployment": "d1",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12398837760,
+              "cloud": "GCP",
+              "direct_tensors": 118,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 12640,
+              "node": "east",
+              "placement_source": "system vendor",
+              "prepared": {
+                "fetched_bytes": 12398837760,
+                "layers": [
+                  0,
+                  41
+                ],
+                "reused_bytes": 0,
+                "seconds": 36.982,
+                "tensor_bytes": 12398837760
+              },
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "Rome",
+                "correct": true,
+                "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+                "first_s": 127.1581,
+                "question": 2,
+                "sent": 1798551290.4046,
+                "tokens": 2,
+                "wall_s": 129.1393
+              }
+            ],
+            "deployment": "d1",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12421734400,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 106,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 3
+              },
+              "memory_used_mib": 12661,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22375 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "prefetch": true,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 988932,
+            "rtt_ms": 41.008,
+            "sent_bytes": 271498101
+          },
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 1497974,
+            "rtt_ms": 13.223,
+            "sent_bytes": 285093044
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 10.2339,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798551479.5536,
+          "tokens": 9,
+          "wall_s": 20.6951
+        },
+        {
+          "answer": "The capital city of Japan is **Tokyo**.",
+          "correct": true,
+          "digest": "37f95d3a12afec34d24c5ba04dff27cc90aeff4345dccacc35f55cf75fe927a6",
+          "first_s": 10.1729,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 24,
+          "question": 1,
+          "sent": 1798551500.249,
+          "tokens": 10,
+          "wall_s": 11.0595
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 10.3623,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798551511.3087,
+          "tokens": 2,
+          "wall_s": 10.5743
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 10.3451,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 36,
+          "question": 0,
+          "sent": 1798551521.8831,
+          "tokens": 2,
+          "wall_s": 10.5212
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 10.2951,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 44,
+          "question": 1,
+          "sent": 1798551532.4044,
+          "tokens": 2,
+          "wall_s": 10.4795
+        },
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 0.5062,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798551542.8841,
+          "tokens": 9,
+          "wall_s": 1.3717
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 0.5966,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798551544.256,
+          "tokens": 2,
+          "wall_s": 0.7624
+        }
+      ]
+    },
+    {
+      "client": "wan",
+      "files": {
+        "libggml-rpc.so": "d19d65f3c1be24049816eab7fbe759acfd7c29546b2ad201c7dd50b2a50d3c80",
+        "libllama.so.1": "c50d0611d5b14ef782f1bfaa66b93de0f972241b4aa42b31f191e06ce83b18a4",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "case": "bolt74_iq3",
+        "layout": {
+          "buffers": [
+            "0.08.289.671 I load_tensors: offloaded 89/89 layers to GPU",
+            "0.08.289.685 I load_tensors:        CUDA0 model buffer size =  5501.27 MiB",
+            "0.08.289.687 I load_tensors: RPC0[127.0.0.1:61624] model buffer size = 12092.70 MiB",
+            "0.08.289.688 I load_tensors: RPC0[127.0.0.1:62921] model buffer size = 12077.52 MiB",
+            "1.40.257.917 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+            "1.40.341.473 I llama_kv_cache: RPC0[127.0.0.1:61624] KV buffer size =    18.00 MiB",
+            "1.40.369.449 I llama_kv_cache: RPC0[127.0.0.1:62921] KV buffer size =    24.00 MiB",
+            "1.50.031.545 I sched_reserve: RPC0[127.0.0.1:62921] compute buffer size =    60.23 MiB",
+            "1.50.031.557 I sched_reserve: RPC0[127.0.0.1:61624] compute buffer size =    60.23 MiB",
+            "1.50.031.558 I sched_reserve:      CUDA0 compute buffer size =    56.35 MiB"
+          ],
+          "context": 2048,
+          "files": {
+            "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5"
+          },
+          "load_s": 152.173,
+          "model": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf",
+          "model_sha256": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                41
+              ],
+              "machine": "east",
+              "memory_free": 14911799296,
+              "memory_needed": 14655777952,
+              "weight_bytes": 12664187520
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                41,
+                77
+              ],
+              "machine": "west",
+              "memory_free": 14911799296,
+              "memory_needed": 14672495766,
+              "weight_bytes": 12680109248
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                77,
+                88
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 7877723132,
+              "weight_bytes": 6208897216
+            }
+          ],
+          "vision": false,
+          "weights": 31553193984
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "Paris",
+                "correct": true,
+                "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+                "first_s": 3.9276,
+                "question": 0,
+                "sent": 1798551701.1156,
+                "tokens": 2,
+                "wall_s": 8.3116
+              }
+            ],
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 10148758,
+                  "rtt_ms": 41.125,
+                  "sent_bytes": 589280853
+                },
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 10993607,
+                  "rtt_ms": 13.964,
+                  "sent_bytes": 604251574
+                }
+              ],
+              "memory_used_mib": 5759,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "Tokyo",
+                "correct": true,
+                "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+                "first_s": 8.2108,
+                "question": 1,
+                "sent": 1798551701.2253,
+                "tokens": 2,
+                "wall_s": 9.5327
+              }
+            ],
+            "deployment": "d2",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12398837760,
+              "cloud": "GCP",
+              "direct_tensors": 118,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 12640,
+              "node": "east",
+              "placement_source": "system vendor",
+              "prepared": {
+                "fetched_bytes": 12398837760,
+                "layers": [
+                  0,
+                  41
+                ],
+                "reused_bytes": 0,
+                "seconds": 36.982,
+                "tensor_bytes": 12398837760
+              },
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "Rome",
+                "correct": true,
+                "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+                "first_s": 8.3325,
+                "question": 2,
+                "sent": 1798551701.116,
+                "tokens": 2,
+                "wall_s": 9.6549
+              }
+            ],
+            "deployment": "d2",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12421734400,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 106,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 3
+              },
+              "memory_used_mib": 12661,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22375 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "prefetch": true,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 8547053,
+            "rtt_ms": 41.081,
+            "sent_bytes": 579927707
+          },
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 9383111,
+            "rtt_ms": 13.992,
+            "sent_bytes": 596514549
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 3.1909,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798551738.2423,
+          "tokens": 9,
+          "wall_s": 6.6661
+        },
+        {
+          "answer": "The capital city of Japan is **Tokyo**.",
+          "correct": true,
+          "digest": "37f95d3a12afec34d24c5ba04dff27cc90aeff4345dccacc35f55cf75fe927a6",
+          "first_s": 2.9754,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 24,
+          "question": 1,
+          "sent": 1798551744.9087,
+          "tokens": 10,
+          "wall_s": 3.9198
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 3.2094,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798551748.8287,
+          "tokens": 2,
+          "wall_s": 3.4046
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 3.0185,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 36,
+          "question": 0,
+          "sent": 1798551752.2335,
+          "tokens": 2,
+          "wall_s": 3.2269
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 3.0812,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 44,
+          "question": 1,
+          "sent": 1798551755.4604,
+          "tokens": 2,
+          "wall_s": 3.2779
+        },
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 0.5516,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798551758.7385,
+          "tokens": 9,
+          "wall_s": 1.4148
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 0.5955,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798551760.1534,
+          "tokens": 2,
+          "wall_s": 0.7934
+        }
+      ]
+    },
+    {
+      "client": "wan",
+      "files": {
+        "libggml-rpc.so": "d19d65f3c1be24049816eab7fbe759acfd7c29546b2ad201c7dd50b2a50d3c80",
+        "libllama.so.1": "c50d0611d5b14ef782f1bfaa66b93de0f972241b4aa42b31f191e06ce83b18a4",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "case": "bolt74_iq3",
+        "layout": {
+          "buffers": [
+            "0.08.179.809 I load_tensors: offloaded 89/89 layers to GPU",
+            "0.08.179.823 I load_tensors:        CUDA0 model buffer size =  5501.27 MiB",
+            "0.08.179.825 I load_tensors: RPC0[127.0.0.1:23718] model buffer size = 12077.52 MiB",
+            "0.08.179.826 I load_tensors: RPC0[127.0.0.1:62399] model buffer size = 12092.70 MiB",
+            "1.32.509.817 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+            "1.32.538.329 I llama_kv_cache: RPC0[127.0.0.1:23718] KV buffer size =    24.00 MiB",
+            "1.32.621.497 I llama_kv_cache: RPC0[127.0.0.1:62399] KV buffer size =    18.00 MiB",
+            "1.42.239.148 I sched_reserve: RPC0[127.0.0.1:23718] compute buffer size =    60.23 MiB",
+            "1.42.239.162 I sched_reserve: RPC0[127.0.0.1:62399] compute buffer size =    60.23 MiB",
+            "1.42.239.163 I sched_reserve:      CUDA0 compute buffer size =    56.35 MiB"
+          ],
+          "context": 2048,
+          "files": {
+            "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5"
+          },
+          "load_s": 144.459,
+          "model": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf",
+          "model_sha256": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                41
+              ],
+              "machine": "east",
+              "memory_free": 14911799296,
+              "memory_needed": 14655777952,
+              "weight_bytes": 12664187520
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                41,
+                77
+              ],
+              "machine": "west",
+              "memory_free": 14911799296,
+              "memory_needed": 14672495766,
+              "weight_bytes": 12680109248
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                77,
+                88
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 7877723132,
+              "weight_bytes": 6208897216
+            }
+          ],
+          "vision": false,
+          "weights": 31553193984
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "Paris",
+                "correct": true,
+                "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+                "first_s": 3.9558,
+                "question": 0,
+                "sent": 1798551909.3224,
+                "tokens": 2,
+                "wall_s": 8.1621
+              }
+            ],
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 17633743,
+                  "rtt_ms": 40.911,
+                  "sent_bytes": 899855544
+                },
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 18643587,
+                  "rtt_ms": 13.827,
+                  "sent_bytes": 916845087
+                }
+              ],
+              "memory_used_mib": 5759,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "Tokyo",
+                "correct": true,
+                "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+                "first_s": 8.1561,
+                "question": 1,
+                "sent": 1798551909.3373,
+                "tokens": 2,
+                "wall_s": 9.5655
+              }
+            ],
+            "deployment": "d3",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12398837760,
+              "cloud": "GCP",
+              "direct_tensors": 118,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 12640,
+              "node": "east",
+              "placement_source": "system vendor",
+              "prepared": {
+                "fetched_bytes": 12398837760,
+                "layers": [
+                  0,
+                  41
+                ],
+                "reused_bytes": 0,
+                "seconds": 36.982,
+                "tensor_bytes": 12398837760
+              },
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "Rome",
+                "correct": true,
+                "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+                "first_s": 8.1837,
+                "question": 2,
+                "sent": 1798551909.3219,
+                "tokens": 2,
+                "wall_s": 9.5933
+              }
+            ],
+            "deployment": "d3",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12421734400,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 106,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 3
+              },
+              "memory_used_mib": 12661,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22375 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "prefetch": true,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 16023131,
+            "rtt_ms": 40.471,
+            "sent_bytes": 890501988
+          },
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 17040016,
+            "rtt_ms": 13.77,
+            "sent_bytes": 909152893
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 2.9677,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798551937.4235,
+          "tokens": 9,
+          "wall_s": 6.3903
+        },
+        {
+          "answer": "The capital city of Japan is **Tokyo**.",
+          "correct": true,
+          "digest": "37f95d3a12afec34d24c5ba04dff27cc90aeff4345dccacc35f55cf75fe927a6",
+          "first_s": 2.9021,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 24,
+          "question": 1,
+          "sent": 1798551943.814,
+          "tokens": 10,
+          "wall_s": 3.8078
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 3.0943,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798551947.622,
+          "tokens": 2,
+          "wall_s": 3.2649
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 2.9672,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 36,
+          "question": 0,
+          "sent": 1798551950.887,
+          "tokens": 2,
+          "wall_s": 3.1401
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 2.9892,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 44,
+          "question": 1,
+          "sent": 1798551954.0273,
+          "tokens": 2,
+          "wall_s": 3.1449
+        },
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 0.4823,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798551957.1724,
+          "tokens": 9,
+          "wall_s": 1.2821
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 0.4063,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798551958.4546,
+          "tokens": 2,
+          "wall_s": 0.5599
+        }
+      ]
+    },
+    {
+      "client": "release",
+      "files": {
+        "libggml-rpc.so": "f0a20c32f8d88b6636eae34dee618e386223319f1a4001fc319a9f01fdef22b8",
+        "libllama.so.1": "011e52764ab70605aba501824a34e57b70a41b93fdd9a4e3312755f855a504f7",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "case": "bolt74_iq3",
+        "layout": {
+          "buffers": [
+            "0.08.489.031 I load_tensors: offloaded 89/89 layers to GPU",
+            "0.08.489.043 I load_tensors:        CUDA0 model buffer size =  5501.27 MiB",
+            "0.08.489.045 I load_tensors: RPC0[127.0.0.1:18488] model buffer size = 12077.52 MiB",
+            "0.08.489.046 I load_tensors: RPC0[127.0.0.1:37382] model buffer size = 12092.70 MiB",
+            "1.35.784.874 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+            "1.35.815.633 I llama_kv_cache: RPC0[127.0.0.1:18488] KV buffer size =    24.00 MiB",
+            "1.35.898.715 I llama_kv_cache: RPC0[127.0.0.1:37382] KV buffer size =    18.00 MiB",
+            "1.45.257.646 I sched_reserve: RPC0[127.0.0.1:18488] compute buffer size =    60.23 MiB",
+            "1.45.257.664 I sched_reserve: RPC0[127.0.0.1:37382] compute buffer size =    60.23 MiB",
+            "1.45.257.665 I sched_reserve:      CUDA0 compute buffer size =    56.35 MiB"
+          ],
+          "context": 2048,
+          "files": {
+            "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5"
+          },
+          "load_s": 154.834,
+          "model": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf",
+          "model_sha256": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                41
+              ],
+              "machine": "east",
+              "memory_free": 14911799296,
+              "memory_needed": 14655777952,
+              "weight_bytes": 12664187520
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                41,
+                77
+              ],
+              "machine": "west",
+              "memory_free": 14911799296,
+              "memory_needed": 14672495766,
+              "weight_bytes": 12680109248
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                77,
+                88
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 7877723132,
+              "weight_bytes": 6208897216
+            }
+          ],
+          "vision": false,
+          "weights": 31553193984
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "Paris",
+                "correct": true,
+                "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+                "first_s": 11.1618,
+                "question": 0,
+                "sent": 1798552117.6282,
+                "tokens": 2,
+                "wall_s": 23.2816
+              }
+            ],
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 25184718,
+                  "rtt_ms": 40.941,
+                  "sent_bytes": 1210697581
+                },
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 26239595,
+                  "rtt_ms": 14.916,
+                  "sent_bytes": 1229895073
+                }
+              ],
+              "memory_used_mib": 5759,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "Tokyo",
+                "correct": true,
+                "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+                "first_s": 23.2533,
+                "question": 1,
+                "sent": 1798552117.6653,
+                "tokens": 2,
+                "wall_s": 25.3398
+              }
+            ],
+            "deployment": "d4",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12398837760,
+              "cloud": "GCP",
+              "direct_tensors": 118,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 12640,
+              "node": "east",
+              "placement_source": "system vendor",
+              "prepared": {
+                "fetched_bytes": 12398837760,
+                "layers": [
+                  0,
+                  41
+                ],
+                "reused_bytes": 0,
+                "seconds": 36.982,
+                "tensor_bytes": 12398837760
+              },
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "Rome",
+                "correct": true,
+                "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+                "first_s": 23.303,
+                "question": 2,
+                "sent": 1798552117.6282,
+                "tokens": 2,
+                "wall_s": 25.3892
+              }
+            ],
+            "deployment": "d4",
+            "identity": {
+              "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+              "cached_bytes": 12421734400,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 106,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 3
+              },
+              "memory_used_mib": 12661,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22375 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "prefetch": true,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 23566964,
+            "rtt_ms": 40.812,
+            "sent_bytes": 1201878211
+          },
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 24614464,
+            "rtt_ms": 14.299,
+            "sent_bytes": 1222783523
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 10.5263,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798552176.7344,
+          "tokens": 9,
+          "wall_s": 21.0547
+        },
+        {
+          "answer": "The capital city of Japan is **Tokyo**.",
+          "correct": true,
+          "digest": "37f95d3a12afec34d24c5ba04dff27cc90aeff4345dccacc35f55cf75fe927a6",
+          "first_s": 10.3742,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 24,
+          "question": 1,
+          "sent": 1798552197.7892,
+          "tokens": 10,
+          "wall_s": 11.291
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 10.4492,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798552209.0804,
+          "tokens": 2,
+          "wall_s": 10.6379
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 10.2911,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 36,
+          "question": 0,
+          "sent": 1798552219.7185,
+          "tokens": 2,
+          "wall_s": 10.5065
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 10.3722,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 44,
+          "question": 1,
+          "sent": 1798552230.2251,
+          "tokens": 2,
+          "wall_s": 10.5659
+        },
+        {
+          "answer": "The capital of France is **Paris**.",
+          "correct": true,
+          "digest": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef",
+          "first_s": 0.5241,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 23,
+          "question": 0,
+          "sent": 1798552240.7912,
+          "tokens": 9,
+          "wall_s": 1.3405
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 0.5764,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 56,
+          "question": 2,
+          "sent": 1798552242.1318,
+          "tokens": 2,
+          "wall_s": 0.7613
+        }
+      ]
+    }
+  ],
+  "verified": true
+}
