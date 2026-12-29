@@ -59,6 +59,9 @@ def summarize(record):
         "slowest_cold_request_s": slowest[0],
         "median_slowest_warm_request_s": round(statistics.median(slowest[1:]), 4) if len(slowest) > 1 else None,
     }
+    if "provisioners" in record:
+        result["provisioners"] = record["provisioners"]
+        result["clouds"] = [m["identity"]["cloud"].removeprefix("CLOUD_PROVIDER_") for m in nodes]
     if "control" in record:
         result["matches_control"] = matches_control(record)
         require(result["matches_control"] == record["matches_control"], "inconsistent control result")

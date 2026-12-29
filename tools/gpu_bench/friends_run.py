@@ -66,6 +66,10 @@ def require(ok, problem):
         raise RuntimeError(problem)
 
 
+def card_is(name, family):
+    return bool(re.search(rf"\b{re.escape(family)}\b", name))
+
+
 def correct(answer, index, vision):
     if vision:
         return re.findall(r"\b(?:red|green|blue)\b", answer.lower()) == [COLORS[index]]
@@ -119,8 +123,13 @@ def validate(result, *, pair=False):
     require(len({m["gpu"]["name"] for m in info}) == size, "need distinct GPUs")
     placements = (("AWS", "T4"), ("GCP", "L4"), ("OCI", "A10"))
     for member, (cloud, gpu) in zip(info, placements[:size], strict=True):
-        require(member["cloud"].removeprefix("CLOUD_PROVIDER_") == cloud and gpu in member["gpu"]["name"],
+        require(member["cloud"].removeprefix("CLOUD_PROVIDER_") == cloud and card_is(member["gpu"]["name"], gpu),
                 "unexpected cloud or GPU")
+    if "provisioners" in result or any(m.get("provisioner") not in (None, "Modal") for m in info):
+        require(result.get("provisioners") == ["Modal", "Lightning AI", "Modal"]
+                and [m.get("provisioner") for m in info] == result["provisioners"]
+                and info[1].get("placement_source") in ("system vendor", "Lightning region", "Lightning cloud account"),
+                "unconfirmed allocation service")
     require(len({m["binary"] for m in info}) == 1, "different builds")
     require(all(m["memory_used_mib"] > m["gpu"]["used"] for m in info), "no GPU memory increase")
     for m in info[1:]:
@@ -290,6 +299,7 @@ class Node:
             require(len(cards) == 1, "expected one GPU per container")
             self.identity.update(
                 gpu=cards[0],
+                provisioner="Modal" if os.environ.get("MODAL_CLOUD_PROVIDER") else None,
                 cloud=os.environ.get("MODAL_CLOUD_PROVIDER"),
                 region=os.environ.get("MODAL_REGION"),
                 region_id=os.environ.get("MODAL_REGION_ID"),
@@ -570,9 +580,10 @@ class Node:
             return [self.ask(i, port=port, vision=bool(projector)) for i in range(3)]
 
 
-def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=False):
+def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=False, external=False):
     """Test the private-relay path locally, with no provider credentials or rental."""
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+        require(not external or not (pair or projector or prefetch), "external rehearsal uses three text clients")
         source = None
         if prefetch:
             require(projector and w.digest(model) == VISION["files"]["LFM3-VL-2B-Q4_K_M.gguf"]["sha256"],
@@ -596,7 +607,17 @@ def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=
             layout = nodes[0].load(model, 160, projector)
             sent = sum(m["sent_bytes"] for m in nodes[0].snapshot()["links"])
             with ThreadPoolExecutor(size) as threads:
-                answers = list(threads.map(lambda n: n.ask(n.index, vision=bool(projector)), nodes))
+                if external:
+                    from friends_guest import join_round
+                    independent = threads.submit(join_round, nodes[1], 30)
+                    sync = time.time() + 0.4
+                    host = threads.submit(nodes[0].ask, 0, sync)
+                    other = threads.submit(nodes[2].ask, 2, sync)
+                    answers = [host.result(), independent.result()["answers"][0], other.result()]
+                    require(max(a["sent"] for a in answers) < min(a["sent"] + a["wall_s"] for a in answers),
+                            "the independent client did not overlap")
+                else:
+                    answers = list(threads.map(lambda n: n.ask(n.index, vision=bool(projector)), nodes))
             require(all(a["correct"] for a in answers), "quality check failed")
             evidence = [node.snapshot() for node in nodes]
             fetched = sum(m["direct_tensors"] for m in evidence[1:])
@@ -614,9 +635,9 @@ def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=
                 "rpc_cache_bytes": [m["cached_bytes"] for m in evidence[1:]],
             }
         except Exception:
-            for log in [directory / "relay.log", *(node.log for node in nodes)]:
-                if log.exists():
-                    print(log.name, log.read_text(errors="replace")[-1200:])
+            # Peer logs may contain invitation material or private addresses.
+            # Do not forward them on a failed rehearsal.
+            print("Local participants started", sum(node.proc is not None for node in nodes))
             raise
 
 
@@ -629,6 +650,7 @@ if __name__ == "__main__":
     parser.add_argument("--projector", type=Path)
     parser.add_argument("--pair", action="store_true")
     parser.add_argument("--prefetch", action="store_true", help="fetch member weights directly from public HF")
+    parser.add_argument("--external", action="store_true", help="one client participates using only member status")
     args = parser.parse_args()
     print(json.dumps(loopback(args.bin.resolve(), args.model.resolve(), Path(shutil.which("llama-server")),
-                              args.projector, pair=args.pair, prefetch=args.prefetch)))
+                              args.projector, pair=args.pair, prefetch=args.prefetch, external=args.external)))

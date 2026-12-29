@@ -1,0 +1,209 @@
+{
+  "admitted_s": 340.916,
+  "case": "",
+  "elapsed_s": 469.346,
+  "layout": {
+    "buffers": [
+      "0.05.161.893 I load_tensors: offloaded 31/31 layers to GPU",
+      "0.05.161.920 I load_tensors:        CUDA0 model buffer size =    30.91 MiB",
+      "0.05.161.922 I load_tensors: RPC0[127.0.0.1:22767] model buffer size =    34.61 MiB",
+      "0.05.161.923 I load_tensors: RPC0[127.0.0.1:56190] model buffer size =    33.41 MiB",
+      "0.08.628.322 I llama_kv_cache:      CUDA0 KV buffer size =     1.12 MiB",
+      "0.08.713.650 I llama_kv_cache: RPC0[127.0.0.1:22767] KV buffer size =    16.88 MiB",
+      "0.09.326.808 I llama_kv_cache: RPC0[127.0.0.1:56190] KV buffer size =    15.75 MiB",
+      "0.12.744.964 I sched_reserve: RPC0[127.0.0.1:56190] compute buffer size =     4.01 MiB",
+      "0.12.744.976 I sched_reserve: RPC0[127.0.0.1:22767] compute buffer size =     4.01 MiB",
+      "0.12.744.977 I sched_reserve:      CUDA0 compute buffer size =     2.41 MiB"
+    ],
+    "context": 512,
+    "files": {},
+    "load_s": 78.146,
+    "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+    "model_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+    "projector_sha256": null,
+    "slots": 3,
+    "stages": [
+      {
+        "backend": "CUDA",
+        "layers": [
+          0,
+          14
+        ],
+        "machine": "east",
+        "memory_free": 17179869184,
+        "memory_needed": 841777830,
+        "weight_bytes": 35004672
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          14,
+          29
+        ],
+        "machine": "west",
+        "memory_free": 17179869184,
+        "memory_needed": 844327667,
+        "weight_bytes": 36253440
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          29,
+          30
+        ],
+        "machine": "host",
+        "memory_free": 8589934592,
+        "memory_needed": 868952972,
+        "weight_bytes": 62491392
+      }
+    ],
+    "vision": false,
+    "weights": 103668480
+  },
+  "no_warmup": false,
+  "nodes": [
+    {
+      "answers": [
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 33.2968,
+          "question": 0,
+          "sent": 1798535476.7473,
+          "tokens": 8,
+          "wall_s": 39.818
+        }
+      ],
+      "identity": {
+        "binary": "aa10a700041183da86726c11fa9230f43c947a05d5fed704f467e9f74cae0439",
+        "cloud": "CLOUD_PROVIDER_AWS",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "Tesla T4",
+          "total": 15360,
+          "used": 0
+        },
+        "links": [
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 698326,
+            "rtt_ms": 70.564,
+            "sent_bytes": 40461227
+          },
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 493350,
+            "rtt_ms": 41.117,
+            "sent_bytes": 40572220
+          }
+        ],
+        "memory_used_mib": 155,
+        "node": "host",
+        "provisioner": "Modal",
+        "region": "us-west",
+        "region_id": null,
+        "requests": 3
+      },
+      "index": 0
+    },
+    {
+      "answers": [
+        {
+          "answer": "The capital of Japan is Tokyo.",
+          "correct": true,
+          "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+          "first_s": 38.9279,
+          "question": 1,
+          "sent": 1798535476.9051,
+          "tokens": 8,
+          "wall_s": 40.404
+        }
+      ],
+      "identity": {
+        "binary": "aa10a700041183da86726c11fa9230f43c947a05d5fed704f467e9f74cae0439",
+        "cached_bytes": 0,
+        "cloud": "GCP",
+        "direct_tensors": 0,
+        "gpu": {
+          "driver": "595.91.07",
+          "name": "NVIDIA L4",
+          "total": 23034,
+          "used": 0
+        },
+        "memory_used_mib": 284,
+        "node": "east",
+        "placement_source": "system vendor",
+        "provisioner": "Lightning AI",
+        "region": null,
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+        ]
+      },
+      "index": 1
+    },
+    {
+      "answers": [
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 39.0802,
+          "question": 2,
+          "sent": 1798535476.7472,
+          "tokens": 8,
+          "wall_s": 40.5561
+        }
+      ],
+      "identity": {
+        "binary": "aa10a700041183da86726c11fa9230f43c947a05d5fed704f467e9f74cae0439",
+        "cached_bytes": 0,
+        "cloud": "CLOUD_PROVIDER_OCI",
+        "direct_tensors": 0,
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA A10",
+          "total": 23028,
+          "used": 4
+        },
+        "memory_used_mib": 335,
+        "node": "west",
+        "provisioner": "Modal",
+        "region": "us-west",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA A10 (22609 MiB, 22374 MiB free)"
+        ]
+      },
+      "index": 2
+    }
+  ],
+  "participants": 3,
+  "prefetch": false,
+  "provisioners": [
+    "Modal",
+    "Lightning AI",
+    "Modal"
+  ],
+  "ready_links": [
+    {
+      "connection": "relay",
+      "name": "east",
+      "received_bytes": 319722,
+      "rtt_ms": 70.711,
+      "sent_bytes": 38590292
+    },
+    {
+      "connection": "relay",
+      "name": "west",
+      "received_bytes": 120475,
+      "rtt_ms": 40.399,
+      "sent_bytes": 38673626
+    }
+  ],
+  "series": false,
+  "verified": true
+}

@@ -207,6 +207,23 @@ QUIC sessions terminate on the participants' machines.
 
 ## Evidence
 
+### Two services and three cloud networks
+
+In the [cross-provider test](../tools/gpu_bench/results/friends-lightning-2026-12-29.json),
+Lightning AI supplied an L4 on Google Cloud. Modal supplied the T4
+host on AWS and an A10 on Oracle Cloud. Each machine ran the same
+Tendril executable. The L4 connected with the invitation and used only
+its own local member API. All three GPUs held weights of one SmolLM2
+135M Q4_K_M. The model had three 512-token slots.
+
+Group formation took 340.92 seconds, including cloud provisioning. The
+load then took 78.15 seconds and the host sent 77.26 MB. The three
+overlapping requests answered Paris, Tokyo and Rome correctly in
+39.82–40.56 seconds, eight generated tokens each. The slow cold start
+includes initial GPU work and wide-area round trips. This small test
+demonstrates shared inference across two services with separate network
+paths. It had no speed control or consumer hardware.
+
 ### A 31.56 GB model on three separate networks
 
 In the [Bolt 74B trial](../tools/gpu_bench/results/friends-bolt74-2026-12-29.json),

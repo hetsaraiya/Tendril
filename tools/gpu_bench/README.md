@@ -31,6 +31,7 @@ in the same directory. Only the host is passed model paths.
 
 ```bash
 python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$smol"
+python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$smol" --external
 python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$vision" --projector "$mm"
 python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$vision" --projector "$mm" --pair
 ```
@@ -91,6 +92,39 @@ BENCH_FRIENDS=series modal run tools/gpu_bench/friends_app.py --series --vision
 # Repeat the profile with direct public range downloads on the two workers
 BENCH_FRIENDS=series modal run tools/gpu_bench/friends_app.py --series --vision --prefetch
 ```
+
+### Two compute providers in one session
+
+The `--external` rehearsal above tests the independent participant on
+loopback. The paid version rents a T4 (AWS) and A10 (Oracle Cloud)
+through Modal and a single L4 (Google Cloud) through Lightning AI. It
+requires both authenticated SDKs on the local operator's machine. Tested
+with Python 3.12, `modal==1.7.1` and `lightning-sdk==2026.12.23`.
+Choose an authorized teamspace with access to Lightning's public GCP
+compute location. When more than one is visible, set `BENCH_TEAMSPACE`
+to the intended teamspace ID locally. Use your providers' credential
+stores. Never put API keys in a script, job argument or benchmark record.
+
+```bash
+BENCH_FRIENDS=lightning modal run tools/gpu_bench/friends_app.py --lightning
+python3 tools/gpu_bench/friends_evidence.py tools/gpu_bench/results/friends-lightning-2026-12-29.json
+```
+
+The controller uploads only the listed worker files and executable,
+checks the copy against a SHA-256 digest, and removes the upload on exit.
+The L4 receives a temporary job secret with a relay address, relay token
+and member invitation. There is no Modal SDK on that participant. It
+observes the first active request through its local member API and sends
+its own question. Each participant must return a correct overlapping
+answer. The offline check also verifies the GPU types and placement.
+
+Budget for setup, storage, traffic and time on both platforms. The
+Lightning command has a 480-second timeout with one attempt. The T4
+and A10 have 810- and 360-second timeouts. Keep the local controller
+running. After interruption, check both services for outstanding jobs
+and remove any temporary upload for this run.
+
+### Capacity trials
 
 The capacity tests set a separate limit on each participant. Start with
 Granite 4.2 3B. Its 2.24 GB of weights exceed each **configured** budget
