@@ -11,6 +11,11 @@ They measure performance within that network only.
 
 ## What to run
 
+For friends on different networks, see the [cross-cloud tests](friends.md#evidence)
+and [shared model instructions](friends.md). The measurements below use the
+earlier benchmark app. Its replica and multi-GPU suggestions apply to local
+or private clusters.
+
 - For a large GGUF, try **a layer split within one host**. A model can also span
   separate hosts over Tendril's encrypted tunnels when each machine has less VRAM.
   [Qwen4 on two T4s](#four-long-requests-on-two-t4s) answered four concurrent

@@ -12,6 +12,7 @@ mod inspect;
 mod node;
 mod plan;
 mod serve;
+mod setup;
 mod ui;
 
 use clap::{Parser, Subcommand};
@@ -26,6 +27,8 @@ use clap::{Parser, Subcommand};
                   whisper.cpp) on them, encrypts the traffic between them and serves one \
                   OpenAI-compatible API.",
     after_help = "Examples:\n  \
+        tendril serve --friends 3 --max-memory 8GiB model.gguf   share one model over the internet\n  \
+        tendril join --invite --max-memory 16GiB                 join and chat from your machine\n  \
         tendril engines                                which engines this machine has, and how to add one\n  \
         tendril serve                                  open a cluster; other machines can join\n  \
         tendril join --token XXXX-XXXX-XXXX-XXXX      (on another machine) contribute it\n  \
@@ -43,6 +46,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Install and verify the per-user llama.cpp build for friends mode.
+    Setup,
     /// Inference engines: which this machine has, and how to install the others.
     Engines(engines::EnginesArgs),
     /// Open a cluster on this machine; others join; dashboard + OpenAI API.
@@ -53,6 +58,8 @@ enum Cmd {
     Discover(serve::DiscoverArgs),
     /// Load a model on a running cluster with an engine (shows the plan first).
     Load(client::LoadArgs),
+    /// Stop a model and free the participants' reservations.
+    Unload(client::UnloadArgs),
     /// Chat with a running server from the terminal.
     Chat(client::ChatArgs),
     /// Show a running server's machines, plan and traffic.
@@ -89,11 +96,13 @@ fn main() {
             .try_init();
     }
     let r = match cli.cmd {
+        Cmd::Setup => setup::run(),
         Cmd::Engines(a) => engines::run(a),
         Cmd::Serve(a) => serve::serve(a),
         Cmd::Join(a) => serve::join(a),
         Cmd::Discover(a) => serve::discover_cmd(a),
         Cmd::Load(a) => client::load(a),
+        Cmd::Unload(a) => client::unload(a),
         Cmd::Chat(a) => client::chat(a),
         Cmd::Status(a) => client::status(a),
         Cmd::Bench(a) => bench::run(a),
@@ -111,5 +120,53 @@ fn main() {
             eprintln!("  {} {}", ui::dim("caused by:"), cause);
         }
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn shared_defaults_do_not_change_ordinary_plans_or_lan_bindings() {
+        for shared in [false, true] {
+            let mut args = vec!["tendril", "plan", "model.gguf"];
+            if shared {
+                args.push("--friends");
+            }
+            let Cmd::Plan(p) = Cli::try_parse_from(args).unwrap().cmd else {
+                unreachable!()
+            };
+            assert_eq!(p.work.context, if shared { "2048" } else { "8k" });
+            let mut args = vec!["tendril", "serve"];
+            if shared {
+                args.extend(["--friends", "3"]);
+            }
+            let Cmd::Serve(s) = Cli::try_parse_from(args).unwrap().cmd else {
+                unreachable!()
+            };
+            assert_eq!(s.host, if shared { "127.0.0.1" } else { "0.0.0.0" });
+            assert_eq!(s.context, if shared { "2048" } else { "8k" });
+        }
+    }
+
+    #[test]
+    fn shared_flags_cannot_select_multiple_replicas_or_overlap_lan_controls() {
+        assert!(
+            Cli::try_parse_from(["tendril", "serve", "--friends", "3", "--replicas", "2"]).is_err()
+        );
+        assert!(Cli::try_parse_from(["tendril", "join", "--invite", "--token", "LAN"]).is_err());
+        assert!(
+            Cli::try_parse_from(["tendril", "serve", "--text-only", "--friends", "3"]).is_err()
+        );
+        assert!(Cli::try_parse_from([
+            "tendril",
+            "serve",
+            "--text-only",
+            "--friends",
+            "3",
+            "m.gguf"
+        ])
+        .is_ok());
     }
 }

@@ -10,8 +10,7 @@ use snow::StatelessTransportState;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::TcpStream;
 
 const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
@@ -21,14 +20,14 @@ const MAX_CHUNK: usize = 65535 - 16;
 pub const MAX_MESSAGE: usize = 64 << 20;
 
 pub struct Reader {
-    inner: BufReader<OwnedReadHalf>,
+    inner: BufReader<Box<dyn AsyncRead + Send + Unpin>>,
     st: Arc<StatelessTransportState>,
     nonce: u64,
     ct: Vec<u8>,
 }
 
 pub struct Writer {
-    inner: BufWriter<OwnedWriteHalf>,
+    inner: BufWriter<Box<dyn AsyncWrite + Send + Unpin>>,
     st: Arc<StatelessTransportState>,
     nonce: u64,
     ct: Vec<u8>,
@@ -37,16 +36,16 @@ pub struct Writer {
 pub struct Conn {
     pub reader: Reader,
     pub writer: Writer,
-    pub peer: SocketAddr,
+    pub peer: Option<SocketAddr>,
 }
 
-async fn write_hs(s: &mut TcpStream, data: &[u8]) -> Result<()> {
+async fn write_hs(s: &mut (impl AsyncWrite + Unpin), data: &[u8]) -> Result<()> {
     s.write_all(&(data.len() as u16).to_be_bytes()).await?;
     s.write_all(data).await?;
     Ok(())
 }
 
-async fn read_hs(s: &mut TcpStream) -> Result<Vec<u8>> {
+async fn read_hs(s: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
     let mut l = [0u8; 2];
     s.read_exact(&mut l).await?;
     let mut b = vec![0u8; u16::from_be_bytes(l) as usize];
@@ -54,18 +53,22 @@ async fn read_hs(s: &mut TcpStream) -> Result<Vec<u8>> {
     Ok(b)
 }
 
-fn split(stream: TcpStream, st: StatelessTransportState, peer: SocketAddr) -> Conn {
+fn split(
+    r: impl AsyncRead + Send + Unpin + 'static,
+    w: impl AsyncWrite + Send + Unpin + 'static,
+    st: StatelessTransportState,
+    peer: Option<SocketAddr>,
+) -> Conn {
     let st = Arc::new(st);
-    let (r, w) = stream.into_split();
     Conn {
         reader: Reader {
-            inner: BufReader::with_capacity(256 << 10, r),
+            inner: BufReader::with_capacity(256 << 10, Box::new(r)),
             st: st.clone(),
             nonce: 0,
             ct: vec![0u8; 65535],
         },
         writer: Writer {
-            inner: BufWriter::with_capacity(256 << 10, w),
+            inner: BufWriter::with_capacity(256 << 10, Box::new(w)),
             st,
             nonce: 0,
             ct: vec![0u8; 65535],
@@ -76,51 +79,72 @@ fn split(stream: TcpStream, st: StatelessTransportState, peer: SocketAddr) -> Co
 
 /// Connect and authenticate as the initiator.
 pub async fn connect(addr: &str, psk: &[u8; 32]) -> Result<Conn> {
-    let mut s = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(addr))
+    let s = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(addr))
         .await
         .with_context(|| format!("timed out connecting to {addr}"))?
         .with_context(|| format!("cannot connect to {addr}"))?;
     s.set_nodelay(true)?;
     let peer = s.peer_addr()?;
-    s.write_all(MAGIC).await?;
+    let (rx, tx) = s.into_split();
+    initiate(rx, tx, psk, Some(peer)).await
+}
+
+/// Use the same authenticated control protocol over a friend connection.
+pub(crate) async fn initiate(
+    mut rx: impl AsyncRead + Send + Unpin + 'static,
+    mut tx: impl AsyncWrite + Send + Unpin + 'static,
+    psk: &[u8; 32],
+    peer: Option<SocketAddr>,
+) -> Result<Conn> {
+    tx.write_all(MAGIC).await?;
     let mut hs = snow::Builder::new(PATTERN.parse()?)
         .psk(0, psk)?
         .build_initiator()?;
     let mut buf = vec![0u8; 1024];
     let n = hs.write_message(&[], &mut buf)?;
-    write_hs(&mut s, &buf[..n]).await?;
-    let msg = tokio::time::timeout(Duration::from_secs(10), read_hs(&mut s))
+    write_hs(&mut tx, &buf[..n]).await?;
+    let msg = tokio::time::timeout(Duration::from_secs(10), read_hs(&mut rx))
         .await
         .context("handshake timed out")?
         .context("connection closed during handshake (is the token right?)")?;
     hs.read_message(&msg, &mut buf)
         .map_err(|_| anyhow::anyhow!("authentication failed: wrong cluster token"))?;
-    Ok(split(s, hs.into_stateless_transport_mode()?, peer))
+    Ok(split(rx, tx, hs.into_stateless_transport_mode()?, peer))
 }
 
 /// Accept and authenticate as the responder.
-pub async fn accept(mut s: TcpStream, psk: &[u8; 32]) -> Result<Conn> {
+pub async fn accept(s: TcpStream, psk: &[u8; 32]) -> Result<Conn> {
     s.set_nodelay(true)?;
     let peer = s.peer_addr()?;
+    let (rx, tx) = s.into_split();
+    respond(rx, tx, psk, Some(peer)).await
+}
+
+pub(crate) async fn respond(
+    mut rx: impl AsyncRead + Send + Unpin + 'static,
+    mut tx: impl AsyncWrite + Send + Unpin + 'static,
+    psk: &[u8; 32],
+    peer: Option<SocketAddr>,
+) -> Result<Conn> {
     let mut magic = [0u8; 6];
-    tokio::time::timeout(Duration::from_secs(10), s.read_exact(&mut magic))
+    tokio::time::timeout(Duration::from_secs(10), rx.read_exact(&mut magic))
         .await
         .context("handshake timed out")??;
     if &magic != MAGIC {
-        bail!("{peer} is not a Tendril peer (or speaks a different protocol version)");
+        bail!("not a Tendril peer (or speaks a different protocol version)");
     }
     let mut hs = snow::Builder::new(PATTERN.parse()?)
         .psk(0, psk)?
         .build_responder()?;
     let mut buf = vec![0u8; 1024];
-    let msg = tokio::time::timeout(Duration::from_secs(10), read_hs(&mut s))
+    let msg = tokio::time::timeout(Duration::from_secs(10), read_hs(&mut rx))
         .await
         .context("handshake timed out")??;
     hs.read_message(&msg, &mut buf)
-        .map_err(|_| anyhow::anyhow!("{peer} failed authentication (wrong cluster token)"))?;
+        .map_err(|_| anyhow::anyhow!("peer failed authentication (wrong cluster token)"))?;
     let n = hs.write_message(&[], &mut buf)?;
-    write_hs(&mut s, &buf[..n]).await?;
-    Ok(split(s, hs.into_stateless_transport_mode()?, peer))
+    write_hs(&mut tx, &buf[..n]).await?;
+    Ok(split(rx, tx, hs.into_stateless_transport_mode()?, peer))
 }
 
 impl Writer {

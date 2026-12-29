@@ -1,0 +1,187 @@
+# Share one model with friends
+
+Two to eight people can run one GGUF together. Each machine holds a
+different range of transformer blocks. Every prompt uses the entire group.
+Each person gets a local dashboard and OpenAI-compatible chat endpoint.
+The host controls the model and sees all requests.
+
+This feature is experimental. Use it with people you trust and weights
+you have permission to share. Use a small model to test the route first.
+
+## Start a group
+
+Install from the **same revision** on every computer with Rust 1.91 or newer.
+From the project root, run the following commands on each machine.
+
+```bash
+cargo install --locked --path crates/tendril-cli
+tendril setup
+```
+
+Setup verifies the SHA-256 hashes of the [llama.cpp b13733 packages](https://github.com/ggml-org/llama.cpp/releases/tag/b13733)
+and installs them for the current user. It supports Apple Silicon with
+Metal, Linux x86-64 with CUDA 12.8, Linux arm64 with CUDA 13.5 and Linux
+CPU builds. Supply a compatible GPU driver on NVIDIA machines. Verify the
+listed accelerator before continuing. If several NVIDIA devices are visible,
+choose one with `export CUDA_VISIBLE_DEVICES=0` before starting Tendril.
+
+The host needs enough disk space for the entire model. A remote worker
+needs space for its own large cached tensors. Start with a local file, the
+first shard of a split GGUF, or a pinned Hugging Face file. For example,
+the following is a small text model.
+
+```bash
+model=bartowski/SmolLM2-135M-Instruct-GGUF/SmolLM2-135M-Instruct-Q4_K_M.gguf@09816acd5d99df7be770d85ea30822623dab342c
+tendril plan --friends --cluster examples/friends.toml "$model" --explain
+tendril serve --friends 3 --name air --max-memory 8GiB "$model"
+```
+
+Count the host in `--friends 3`. Send only the private invitation to
+the other two participants. Keep the host control token to yourself.
+On the first friend's machine, run the following and paste the invite
+when prompted. The input is hidden.
+
+```bash
+tendril join --invite --name east --max-memory 16GiB
+```
+
+On the second friend's machine, use a different name.
+
+```bash
+tendril join --invite --name west --max-memory 16GiB
+```
+
+Keep all terminals open. The host waits for the full group, checks each
+machine and loads the model once. When ready, each person can open
+**http://127.0.0.1:8080** on their own machine, use
+`http://127.0.0.1:8080/v1` in an OpenAI client or run the following.
+
+```bash
+tendril status
+tendril chat -p "What is the capital of France?"
+```
+
+Use `--port 8081` if the local port is taken, then pass
+`--url http://127.0.0.1:8081` to the local CLI client. There are three
+shared chat slots by default. They are available to any participant.
+Extra requests can queue. The host can start without a model and run
+`tendril load MODEL` to review the real plan before downloading weights.
+
+## How much fits
+
+Copy [the example](../examples/friends.toml) and enter each person's
+available memory. The first machine is the host. The offline preview reads
+GGUF headers and uses the same layer planner as the live group. Use
+`--offline` with an existing local file to avoid network lookups.
+
+- An Air contributing 8 GiB has one 8 GiB budget. Both Apple Silicon and
+  the [GB10 in a DGX Spark](https://docs.nvidia.com/dgx/dgx-spark/hardware.html)
+  share memory between the CPU and GPU. See the
+  [Spark example](../examples/friends-spark.toml).
+- A nominal 16 GB T4 cannot usually donate all 16 GB. Our test T4 reported
+  14,821 MiB free. The example deducts 600 MiB for CUDA before planning.
+  Check both cards on the actual machines.
+- `--max-memory` is a planning ceiling. Tendril uses the lower of that
+  ceiling and the available budget. It accounts for per-chat context,
+  the output head, load buffers, workspace and a margin. It cannot impose
+  a hard OS limit on an external engine. Close memory-heavy applications
+  if a machine is short.
+
+For example, on the Air and two T4 budgets, preview the 31.56 GB
+quantization of Bolt 74B for three 2,048-token conversations.
+
+```bash
+model=unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf@34841e360524d421c564cc3ed247aa04a865473b
+tendril plan --friends --cluster examples/friends.toml --text-only "$model"
+```
+
+The header-based estimate places blocks 0–40 and 41–76 on the T4s and
+77–87 on the Air. The estimated first upload is 25.34 GB. At a sustained
+20 Mbit/s upstream that alone takes about 2 hours 49 minutes before
+protocol overhead. The vision projector exceeds this group's budget.
+Use `--text-only` on the host's `serve` or `load` command to skip it.
+To use images, select a smaller compatible vision model and its matching
+`mmproj` file, or give the host a larger budget. The host handles image
+encoding. These are capacity estimates. No Apple hardware contributed
+to the measurements below.
+
+## Network options
+
+1. **Default.** Both ends use iroh rendezvous to find a direct encrypted
+   UDP path. If a direct path cannot be established, Tendril stops that
+   connection. A public relay is never selected for bulk model transfers.
+2. **Reachable private address.** If everyone is on a VPN, add, for
+   example, `--direct 100.64.0.4:7421` to the host command. Replace the IP
+   with the host's own reachable interface. Members use the invitation as
+   usual. Allow UDP to that port from the group.
+3. **Private relay.** If direct UDP is blocked, use a trusted HTTPS
+   relay with WebSocket support. Add the same `--relay https://relay.example.org`
+   to the host and each join command. This mode forces relay traffic.
+   Budget for relay bandwidth, egress cost and latency on every token.
+
+To run your own relay, build the optional binary on the relay machine.
+Run it behind an HTTPS reverse proxy which forwards WebSocket upgrades
+to `127.0.0.1:7443`. Use a dedicated hostname and a valid certificate.
+
+```bash
+cargo build --release --locked -p tendril-cluster --features relay --bin tendril-relay
+umask 077
+mkdir -p "$HOME/.config/tendril"
+export TENDRIL_RELAY_TOKEN_FILE="$HOME/.config/tendril/relay-token"
+test -e "$TENDRIL_RELAY_TOKEN_FILE" || openssl rand -hex 32 > "$TENDRIL_RELAY_TOKEN_FILE"
+target/release/tendril-relay 7443
+```
+
+Give each participant a private copy of the relay token file and export
+`TENDRIL_RELAY_TOKEN_FILE` pointing at that copy on each computer. Keep the
+relay token separate from the group invitation and host controls.
+The relay can observe connection metadata and traffic volume. The
+QUIC sessions terminate on the participants' machines.
+
+## Control, privacy and recovery
+
+- Keep the dashboard, engine and [experimental RPC service](https://github.com/ggml-org/llama.cpp/blob/b13733/tools/rpc/README.md)
+  on loopback. Never forward their TCP ports. Local applications with
+  access to those ports can use them. Avoid shared, untrusted systems.
+- Workers receive weights and intermediate activations. Large tensors can
+  remain in the worker's cache after exit. The host can read requests,
+  including images. The invitation grants access for one host session.
+  Restart the host to invalidate it. Use a new `--invite-file PATH` for
+  non-interactive hosting. On a member, `--invite-file PATH` replaces
+  `--invite`. Transfer that file privately and remove it when finished.
+- If a participant disappears, the model becomes unavailable. After
+  detection, chat returns HTTP 503. On the host run `tendril unload`,
+  reconnect the missing participant, then run `tendril load "$model"`
+  with the same options. Running requests and the KV cache do not survive.
+  If the host restarted, everyone needs its new invitation.
+- If the plan fails, review its per-machine shortfalls. A smaller
+  quantization, a different host, `--context 1024`, `--concurrency 1`
+  or omitting the projector can help. Recheck the plan before loading.
+
+## Evidence
+
+The [three-cloud text run](../tools/gpu_bench/results/friends-2026-12-29.json)
+used a T4 on AWS, an L4 on Google Cloud and an A10 on Oracle Cloud.
+Modal provisioned all three machines. Connections used an external
+authenticated relay. One SmolLM2 Q4_K_M file loaded across the three GPUs
+in 64.32 seconds. Three overlapping eight-token responses matched the
+single-T4 reference exactly. The cold requests took 33.85–34.04 seconds
+each. This small model fits on one GPU. The test establishes distributed
+execution and shared access. It does not establish a speed gain.
+
+The [namespace tests](../tools/gpu_bench/results/friends-netns-cpu.jsonl)
+ran on a single Linux CPU machine on three isolated IP networks.
+All three clients received replies from a 1.47 GB LFM3-VL model
+with each planning limit set to 1,200 MiB. The color probes returned
+red, green and blue. With vision disabled, the 1.09 GB text tensors
+exceeded each 960 MiB limit. After a worker left, the remaining clients
+lost access and the returning worker could chat after reload.
+The [header sweep](../tools/gpu_bench/results/friends-plans.jsonl)
+records all twelve projected layouts, including ones that failed.
+
+Two early image tests were incomplete. The [three-way trial](../tools/gpu_bench/results/friends-vision-2026-12-29.json)
+reached warm-up before the readiness deadline. In the
+[US–Europe trial](../tools/gpu_bench/results/friends-pair-2026-12-29.json)
+the model loaded in 101.60 seconds and the remote worker hit its time
+limit before a complete reply. Both attempts are excluded from quality
+and speed comparisons. See [the reproduction guide](../tools/gpu_bench/README.md).

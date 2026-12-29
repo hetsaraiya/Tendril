@@ -1,0 +1,79 @@
+{
+  "admitted_s": 50.83,
+  "answers": [],
+  "detail": "incomplete streamed chat",
+  "elapsed_s": 203.483,
+  "engine": "b13733",
+  "error": "RuntimeError",
+  "guest_timeout_s": 175,
+  "last_engine_events": [
+    "2.27.674.670 I sched_reserve:      CUDA0 compute buffer size =    16.52 MiB",
+    "2.27.674.672 I sched_reserve:        CPU compute buffer size =    12.03 MiB",
+    "2.27.674.675 I sched_reserve: graph: nodes = 1060, splits = 5, input objects = 4, input tensors = 13",
+    "2.27.674.677 I sched_reserve: reserve took 292.37 ms, sched copies = 4",
+    "/__w/llama.cpp/llama.cpp/ggml/src/ggml-rpc/ggml-rpc.cpp:875: Remote RPC server crashed or returned malformed response"
+  ],
+  "layout": {
+    "buffers": [
+      "0.05.287.064 I load_tensors: offloaded 25/25 layers to GPU",
+      "0.05.287.077 I load_tensors:        CUDA0 model buffer size =  1002.56 MiB",
+      "0.05.287.088 I load_tensors: RPC0[127.0.0.1:45109] model buffer size =    38.27 MiB",
+      "0.10.432.944 I llama_kv_cache:      CUDA0 KV buffer size =    12.00 MiB",
+      "0.10.433.348 I llama_kv_cache:      CUDA0 KV buffer size =    10.00 MiB",
+      "0.15.237.885 I sched_reserve: RPC0[127.0.0.1:45109] compute buffer size =    13.50 MiB",
+      "0.15.237.904 I sched_reserve:      CUDA0 compute buffer size =    16.52 MiB"
+    ],
+    "context": 512,
+    "load_s": 101.599,
+    "model": "LFM3-VL-2B-Q4_K_M.gguf",
+    "model_sha256": "56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb",
+    "projector_sha256": "1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e",
+    "slots": 2,
+    "stages": [
+      {
+        "backend": "CUDA",
+        "layers": [
+          0,
+          1
+        ],
+        "machine": "east",
+        "memory_free": 943718400,
+        "memory_needed": 847291187,
+        "weight_bytes": 40124416
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          1,
+          24
+        ],
+        "machine": "host",
+        "memory_free": 4294967296,
+        "memory_needed": 2725100368,
+        "weight_bytes": 1645291840
+      }
+    ],
+    "vision": true,
+    "weights": 1470376256
+  },
+  "networks": [
+    {
+      "cloud": "AWS",
+      "device": "Tesla T4",
+      "index": 0,
+      "region": "us-west"
+    },
+    {
+      "cloud": "GCP",
+      "device": "NVIDIA L4",
+      "index": 1,
+      "region": "eu-west"
+    }
+  ],
+  "no_warmup": true,
+  "participants": 2,
+  "profile": "pair",
+  "rental": "Modal",
+  "verified": false,
+  "worker_timed_out": true
+}

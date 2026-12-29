@@ -11,6 +11,7 @@
 pub mod agent;
 pub mod discovery;
 pub mod fetch;
+pub mod friends;
 pub mod http;
 pub mod machine;
 pub mod pool;

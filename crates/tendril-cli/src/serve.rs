@@ -4,6 +4,7 @@
 use crate::ui::*;
 use anyhow::{Context, Result};
 use clap::Args;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tendril_cluster::agent::{AgentEvent, AgentOptions};
@@ -12,10 +13,29 @@ use tendril_cluster::pool::{LoadRequest, Pool, PoolOptions};
 use tendril_cluster::proto::RoleState;
 use tendril_core::units::{parse_tokens, Bytes};
 
+mod friends;
+
 pub const CONTROL_PORT: u16 = 7420;
 
 #[derive(Args, Debug)]
 pub struct ServeArgs {
+    /// Share one GGUF with this many people INCLUDING you (2–8). Local chat on every machine.
+    #[arg(long, value_name="PEOPLE", conflicts_with_all=["no_local", "replicas", "cluster_bind", "cluster_port", "tunnel_port", "trusted_network"])]
+    pub friends: Option<usize>,
+    /// Skip discovery and use this reachable UDP interface, e.g. a VPN IP:7421.
+    #[arg(
+        long,
+        requires = "friends",
+        conflicts_with = "relay",
+        value_name = "IP:PORT"
+    )]
+    pub direct: Option<SocketAddr>,
+    /// Use your own HTTPS iroh relay when direct UDP is blocked. Also pass it to join.
+    #[arg(long, requires = "friends", value_name = "URL")]
+    pub relay: Option<String>,
+    /// Write the private invitation to a new file instead of showing it.
+    #[arg(long, requires = "friends", value_name = "PATH")]
+    pub invite_file: Option<std::path::PathBuf>,
     /// Models to load right away (with --engine). Give none to let machines
     /// join first, then pick in the dashboard or with `tendril load`.
     #[arg(value_name = "MODEL")]
@@ -27,25 +47,43 @@ pub struct ServeArgs {
     #[arg(long, default_value_t = 8080)]
     pub port: u16,
     /// Address to bind the HTTP server to.
-    #[arg(long, default_value = "0.0.0.0")]
+    #[arg(
+        long,
+        default_value = "0.0.0.0",
+        default_value_if("friends", clap::builder::ArgPredicate::IsPresent, "127.0.0.1")
+    )]
     pub host: String,
     /// Default tokens per conversation.
-    #[arg(long, short = 'c', default_value = "8k")]
+    #[arg(
+        long,
+        short = 'c',
+        default_value = "8k",
+        default_value_if("friends", clap::builder::ArgPredicate::IsPresent, "2048")
+    )]
     pub context: String,
-    /// Default conversations at the same time.
-    #[arg(long, default_value_t = 4)]
-    pub concurrency: usize,
+    /// Simultaneous chats (one per person in friends mode, otherwise 4).
+    #[arg(long)]
+    pub concurrency: Option<usize>,
+    /// Independent llama.cpp CUDA servers per model loaded at startup.
+    #[arg(long)]
+    pub replicas: Option<usize>,
     /// Quantization for the models given here (engine-specific, e.g. Q4_K_M).
     #[arg(long, short = 'q')]
     pub quantize: Option<String>,
+    /// Skip the optional vision projector for the GGUF loaded at startup.
+    #[arg(long, requires = "models")]
+    pub text_only: bool,
     /// Port other machines join on.
     #[arg(long, default_value_t = CONTROL_PORT)]
     pub cluster_port: u16,
+    /// Bind control and encrypted tunnels to this IP. Use direct joins on private networks.
+    #[arg(long, default_value = "0.0.0.0")]
+    pub cluster_bind: IpAddr,
     /// Port other machines reach this one's engines on (0 = any).
     #[arg(long, default_value_t = 0)]
     pub tunnel_port: u16,
     /// Cluster token (default: generated once and saved in your config dir).
-    #[arg(long, env = "TENDRIL_TOKEN")]
+    #[arg(long, env = "TENDRIL_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
     /// Don't run models on this machine (coordinate only).
     #[arg(long)]
@@ -64,11 +102,26 @@ pub struct ServeArgs {
 
 #[derive(Args, Debug)]
 pub struct JoinArgs {
+    /// Paste a private friends invite at a hidden prompt (or pipe it on stdin).
+    #[arg(long, group = "invitation", conflicts_with_all=["address", "cluster_bind", "tunnel_port", "token"])]
+    pub invite: bool,
+    /// Read the private invite from this file.
+    #[arg(long, group = "invitation", value_name="PATH", conflicts_with_all=["address", "cluster_bind", "tunnel_port", "token"])]
+    pub invite_file: Option<std::path::PathBuf>,
+    /// Local friends chat and OpenAI-compatible API port (loopback only).
+    #[arg(long, default_value_t = 8080)]
+    pub port: u16,
+    /// The same private HTTPS relay URL the host selected.
+    #[arg(long, requires = "invitation", value_name = "URL")]
+    pub relay: Option<String>,
     /// Server address (host or host:port). Omit to find it on the local network.
     pub address: Option<String>,
+    /// Local IP to bind the encrypted tunnel listener to.
+    #[arg(long)]
+    pub cluster_bind: Option<IpAddr>,
     /// Cluster token shown by `tendril serve`.
-    #[arg(long, env = "TENDRIL_TOKEN")]
-    pub token: String,
+    #[arg(long, env = "TENDRIL_TOKEN", hide_env_values=true, required_unless_present_any=["invite","invite_file"])]
+    pub token: Option<String>,
     /// Name for this machine.
     #[arg(long)]
     pub name: Option<String>,
@@ -233,6 +286,9 @@ pub fn serve(a: ServeArgs) -> Result<()> {
         Some(t) => t.clone(),
         None => tendril_cluster::token::load_or_create()?,
     };
+    if let Some(size) = a.friends {
+        return friends::serve(a, size, token, context, max_memory);
+    }
     if !a.no_local {
         benchmark();
     }
@@ -244,17 +300,23 @@ pub fn serve(a: ServeArgs) -> Result<()> {
             .name
             .clone()
             .unwrap_or_else(|| tendril_cluster::machine::this_machine(None, None).name);
-        let pool = Pool::start(PoolOptions {
+        let bind = a.cluster_bind;
+        let pool = Pool::start_on(PoolOptions {
             control_port: a.cluster_port,
             token: token.clone(),
             name: name.clone(),
             default_context: context,
-            default_concurrency: a.concurrency.max(1),
-        })
+            default_concurrency: a.concurrency.unwrap_or(4).max(1),
+        }, bind)
         .await?;
         if !a.no_local {
+            let local_ip = match bind {
+                IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+                ip => ip,
+            };
             let opts = AgentOptions {
-                server: format!("127.0.0.1:{}", pool.control_port),
+                server: SocketAddr::new(local_ip, pool.control_port).to_string(),
                 token: token.clone(),
                 name: a.name.clone(),
                 tunnel_port: a.tunnel_port,
@@ -265,15 +327,19 @@ pub fn serve(a: ServeArgs) -> Result<()> {
             };
             let ev = agent_printer("this machine: ");
             tokio::spawn(async move {
-                if let Err(e) = tendril_cluster::agent::run(opts, ev).await {
+                if let Err(e) = tendril_cluster::agent::run_on(opts, ev, bind).await {
                     eprintln!("{} this machine's agent stopped: {e:#}", bad_mark());
                 }
             });
         }
-        let ip = lan_ip();
-        let join = format!("tendril join --token {token}");
-        let join_direct = format!("tendril join {ip}:{} --token {token}", pool.control_port);
-        {
+        let discover = bind == IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+        let ip = if discover { lan_ip() } else if bind == IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
+            local_ip_address::local_ipv6().unwrap_or(IpAddr::V6(Ipv6Addr::LOCALHOST)).to_string()
+        } else { bind.to_string() };
+        let addr = SocketAddr::new(ip.parse()?, pool.control_port);
+        let join_direct = format!("tendril join {addr} --token {token}");
+        let join = if discover { format!("tendril join --token {token}") } else { join_direct.clone() };
+        if discover {
             let p = pool.clone();
             let fp = tendril_cluster::discovery::fingerprint(&token);
             let host = ip.clone();
@@ -295,18 +361,21 @@ pub fn serve(a: ServeArgs) -> Result<()> {
                 .await
             });
         }
-        let app = router(AppState::new(pool.clone(), join.clone()));
+        let app = router(AppState::new(pool.clone(), format!("tendril join {addr} --token <from-host>")));
         let listener = tokio::net::TcpListener::bind((a.host.as_str(), a.port))
             .await
             .with_context(|| format!("port {} is busy — pick another with --port", a.port))?;
-        let shown_host = if a.host == "0.0.0.0" { ip.clone() } else { a.host.clone() };
+        let shown_host = if a.host == "0.0.0.0" { lan_ip() } else { a.host.clone() };
+        let shown_host = if shown_host.parse::<Ipv6Addr>().is_ok() { format!("[{shown_host}]") } else { shown_host };
         println!();
         println!("{}", bold(format!("Tendril · cluster {name}")));
         println!("  {}  {}  {}", dim("Dashboard"), bold(format!("http://{shown_host}:{}", a.port)), dim("(machines, engines, models, chat; controls unlock with the token)"));
         println!("  {}  http://{shown_host}:{}/v1  {}", dim("API      "), a.port, dim("(OpenAI-compatible, every engine)"));
         println!("  {}  run this on another machine on your network to add it:", dim("Add more "));
         println!("             {}", cyan(&join));
-        println!("             {}", dim(format!("(if your network blocks discovery: {join_direct})")));
+        if discover {
+            println!("             {}", dim(format!("(if your network blocks discovery: {join_direct})")));
+        }
         println!("  {}  {}", dim("Token    "), bold(&token));
         println!();
         tokio::spawn(async move {
@@ -341,6 +410,8 @@ pub fn serve(a: ServeArgs) -> Result<()> {
                     engine: a.engine.clone(),
                     model: m.clone(),
                     quantize: a.quantize.clone(),
+                    text_only: a.text_only,
+                    replicas: a.replicas,
                     trusted_network: a.trusted_network,
                     ..Default::default()
                 };
@@ -374,10 +445,18 @@ pub fn join(a: JoinArgs) -> Result<()> {
         ),
         None => None,
     };
+    if a.invite || a.invite_file.is_some() {
+        return friends::join(a, max_memory);
+    }
+    anyhow::ensure!(a.relay.is_none(), "--relay requires an invite");
+    let token = a.token.context("LAN mode needs --token")?;
     let server = match &a.address {
+        Some(addr) if addr.parse::<IpAddr>().is_ok() => {
+            SocketAddr::new(addr.parse()?, CONTROL_PORT).to_string()
+        }
         Some(addr) if addr.contains(':') => addr.clone(),
         Some(addr) => format!("{addr}:{CONTROL_PORT}"),
-        None => find_cluster(&a.token)?,
+        None => find_cluster(&token)?,
     };
     benchmark();
     let me = tendril_cluster::machine::this_machine(a.name.as_deref(), max_memory);
@@ -396,7 +475,7 @@ pub fn join(a: JoinArgs) -> Result<()> {
     println!();
     let opts = AgentOptions {
         server,
-        token: a.token.clone(),
+        token,
         name: a.name.clone(),
         tunnel_port: a.tunnel_port,
         cache: tendril_cluster::machine::default_cache(),
@@ -408,8 +487,16 @@ pub fn join(a: JoinArgs) -> Result<()> {
         .enable_all()
         .build()?;
     rt.block_on(async move {
+        let run = async move {
+            let ev = agent_printer("");
+            if let Some(ip) = a.cluster_bind {
+                tendril_cluster::agent::run_on(opts, ev, ip).await
+            } else {
+                tendril_cluster::agent::run(opts, ev).await
+            }
+        };
         tokio::select! {
-            r = tendril_cluster::agent::run(opts, agent_printer("")) => r,
+            r = run => r,
             _ = tokio::signal::ctrl_c() => {
                 println!("\n{}", dim("Leaving the cluster."));
                 Ok(())

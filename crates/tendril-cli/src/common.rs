@@ -37,12 +37,18 @@ pub struct ClusterArgs {
 #[derive(Args, Debug, Clone)]
 pub struct WorkloadArgs {
     /// Maximum tokens per conversation (prompt + reply), e.g. 8k, 32768.
-    #[arg(long, short = 'c', default_value = "8k", value_name = "TOKENS")]
+    #[arg(
+        long,
+        short = 'c',
+        default_value = "8k",
+        value_name = "TOKENS",
+        default_value_if("friends", "true", "2048")
+    )]
     pub context: String,
 
-    /// Conversations served at the same time.
-    #[arg(long, default_value_t = 1, value_name = "N")]
-    pub concurrency: u64,
+    /// Conversations served at the same time (one per person with --friends, otherwise one).
+    #[arg(long, value_name = "N")]
+    pub concurrency: Option<u64>,
 
     /// Typical prompt length for time-to-first-token estimates.
     #[arg(long, value_name = "TOKENS")]
@@ -110,7 +116,7 @@ impl WorkloadArgs {
         if ctx < 16 {
             bail!("context must be at least 16 tokens");
         }
-        let mut w = Workload::new(ctx, self.concurrency);
+        let mut w = Workload::new(ctx, self.concurrency.unwrap_or(1));
         if let Some(p) = &self.prompt {
             let p = parse_tokens(p).with_context(|| format!("cannot parse prompt length '{p}'"))?;
             w.prompt_tokens = p.clamp(1, ctx - 1);
@@ -214,8 +220,8 @@ pub fn command_prefix(sub: &str, model: &str, c: &ClusterArgs, w: &WorkloadArgs)
     if c.with_local {
         s.push_str(" --with-local");
     }
-    if w.concurrency != 1 {
-        s.push_str(&format!(" --concurrency {}", w.concurrency));
+    if let Some(n) = w.concurrency.filter(|&n| n != 1) {
+        s.push_str(&format!(" --concurrency {n}"));
     }
     s
 }

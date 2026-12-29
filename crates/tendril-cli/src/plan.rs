@@ -11,10 +11,18 @@ use tendril_core::planner::{Plan, PlanResult};
 use tendril_core::units::{fmt_count, fmt_ms, fmt_tokens, Bytes};
 use tendril_core::Workload;
 
+mod friends;
+
 #[derive(Args, Debug)]
 pub struct PlanArgs {
     /// Model: HuggingFace id (org/name), local folder or .gguf, or a catalog name (see `tendril models`).
     pub model: String,
+    /// Use the friends-mode GGUF planner. The first machine hosts the group.
+    #[arg(long, conflicts_with_all=["goal", "prompt", "safety", "link"])]
+    pub friends: bool,
+    /// Skip the GGUF's optional vision projector to save memory.
+    #[arg(long, requires = "friends")]
+    pub text_only: bool,
     #[command(flatten)]
     pub cluster: ClusterArgs,
     #[command(flatten)]
@@ -28,6 +36,9 @@ pub struct PlanArgs {
 }
 
 pub fn run(a: PlanArgs) -> Result<()> {
+    if a.friends {
+        return friends::preview(a);
+    }
     let model = a.work.model(&a.model)?;
     let cluster = a.cluster.build()?;
     let workload = a.work.workload(&model)?;

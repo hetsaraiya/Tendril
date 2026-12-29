@@ -1,7 +1,7 @@
 //! The server's HTTP side: the dashboard, its control API (guarded by the
 //! cluster token) and one OpenAI-compatible API in front of every engine.
 
-use crate::pool::{LoadRequest, NeedsTrust, Pool, PoolChanged, Status};
+use crate::pool::{ApiLease, LoadRequest, NeedsTrust, Pool, PoolChanged, Status};
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -9,10 +9,9 @@ use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 use std::convert::Infallible;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tendril_engines::{Api, Task};
 
@@ -30,6 +29,8 @@ impl AppState {
             pool,
             join_command,
             client: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(std::time::Duration::from_secs(10))
                 .build()
                 .expect("http client"),
@@ -59,6 +60,94 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/audio/transcriptions", post(transcriptions))
         .layer(DefaultBodyLimit::max(64 << 20))
         .with_state(state)
+}
+
+/// Only reachable over an admitted member's connection. Keep this a small
+/// allowlist, so adding a coordinator API doesn't grant it to guests.
+pub(crate) fn member_router(pool: Arc<Pool>) -> Router {
+    Router::new()
+        .route(
+            "/",
+            get(|| async {
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                        (header::CACHE_CONTROL, "no-store"),
+                    ],
+                    include_str!("../web/index.html").replacen("<body>", "<body data-member>", 1),
+                )
+            }),
+        )
+        .route("/health", get(|| async { "ok" }))
+        .route("/api/status", get(member_status))
+        .route("/v1/models", get(models))
+        .route("/v1/chat/completions", post(chat))
+        .route("/v1/completions", post(completions))
+        .route("/v1/embeddings", post(embeddings))
+        .layer(DefaultBodyLimit::max(64 << 20))
+        .with_state(AppState::new(pool, String::new()))
+}
+
+/// Never include commands, file paths, engine logs, addresses, tokens or
+/// other members' public keys in the read-only view.
+async fn member_status(State(s): State<AppState>) -> Json<Value> {
+    let machines: Vec<_> = s
+        .pool
+        .machine_views()
+        .into_iter()
+        .map(|m| {
+            json!({
+                "name": m.name, "chip": m.chip, "backend": m.backend, "os": m.os,
+                "cpu_cores": m.cpu_cores, "gpu_cores": m.gpu_cores, "local": m.local,
+                "total_memory": m.total_memory, "usable_memory": m.usable_memory,
+                "free_memory": m.free_memory, "connection": m.connection, "rtt_ms": m.rtt_ms,
+                "roles": m.roles, "engines": [], "sent_bytes": m.sent_bytes, "received_bytes": m.received_bytes,
+            })
+        })
+        .collect();
+    let deployments: Vec<_> = s
+        .pool
+        .deployments()
+        .iter()
+        .map(|d| {
+            let v = d.view();
+            let stages: Vec<_> = v
+                .plan
+                .stages
+                .iter()
+                .map(|p| {
+                    json!({
+                        "machine": p.machine, "layers": p.layers, "backend": p.backend,
+                        "weight_bytes": p.weight_bytes, "weight_pct": p.weight_pct,
+                        "memory_needed": p.memory_needed, "memory_free": p.memory_free,
+                        "serves_api": p.serves_api,
+                    })
+                })
+                .collect();
+            let roles: Vec<_> = v
+                .roles
+                .iter()
+                .map(|r| {
+                    json!({
+                        "id": r.id, "machine_name": r.machine_name, "state": r.state,
+                        "serves_api": r.serves_api, "done": r.done, "total": r.total,
+                    })
+                })
+                .collect();
+            json!({
+                "id": v.id, "name": v.name, "engine": v.engine, "engine_name": v.engine_name,
+                "task": v.task, "vision": v.vision, "status": v.status,
+                "uptime_s": v.uptime_s, "requests": v.requests, "roles": roles,
+                "plan": {"stages": stages, "context": v.plan.context,
+                         "concurrency": v.plan.concurrency, "weight_bytes": v.plan.weight_bytes},
+            })
+        })
+        .collect();
+    Json(json!({
+        "cluster": s.pool.name(), "member": true, "version": env!("CARGO_PKG_VERSION"),
+        "participants": s.pool.participants(), "state": s.pool.state_word(),
+        "machines": machines, "deployments": deployments, "engines": [], "events": [],
+    }))
 }
 
 async fn index() -> impl IntoResponse {
@@ -250,6 +339,7 @@ fn engine_catalog() -> Vec<tendril_engines::EngineInfo> {
 }
 
 async fn status(State(s): State<AppState>) -> Response {
+    let (context, concurrency) = s.pool.default_workload();
     let deployments: Vec<Value> = s
         .pool
         .deployments()
@@ -260,6 +350,9 @@ async fn status(State(s): State<AppState>) -> Response {
         "cluster": s.pool.name(),
         "version": env!("CARGO_PKG_VERSION"),
         "pool_version": s.pool.version(),
+        "default_context": context,
+        "default_concurrency": concurrency,
+        "participants": s.pool.participants(),
         "state": s.pool.state_word(),
         "machines": s.pool.machine_views(),
         "deployments": deployments,
@@ -330,16 +423,14 @@ fn route(
     s: &AppState,
     model: Option<&str>,
     task: Task,
-) -> Result<(Arc<crate::pool::Deployment>, u16), Response> {
+    cache_key: Option<&str>,
+) -> Result<(Arc<crate::pool::Deployment>, ApiLease), Response> {
     let d = s
         .pool
         .target(model, task)
         .map_err(|m| err(StatusCode::NOT_FOUND, "model_not_found", m))?;
-    match d.api_port() {
-        Some(p) => {
-            d.requests.fetch_add(1, Ordering::Relaxed);
-            Ok((d, p))
-        }
+    match d.acquire_api(cache_key) {
+        Some(p) => Ok((d, p)),
         None => Err(err(
             StatusCode::SERVICE_UNAVAILABLE,
             "not_ready",
@@ -353,7 +444,8 @@ fn route(
 
 /// Forward a JSON request to an OpenAI-compatible engine, streaming the
 /// answer back as it comes.
-async fn forward(s: &AppState, port: u16, path: &str, body: Value) -> Response {
+async fn forward(s: &AppState, lease: ApiLease, path: &str, body: Value) -> Response {
+    let port = lease.port;
     let url = format!("http://127.0.0.1:{port}{path}");
     let r = match s.client.post(&url).json(&body).send().await {
         Ok(r) => r,
@@ -372,7 +464,14 @@ async fn forward(s: &AppState, port: u16, path: &str, body: Value) -> Response {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/json")
         .to_string();
-    let mut resp = Response::new(Body::from_stream(r.bytes_stream()));
+    let mut resp = Response::new(Body::from_stream(async_stream::stream! {
+        // Hold the load reservation until the response body completes or is dropped.
+        let _lease = lease;
+        let mut stream = r.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            yield chunk;
+        }
+    }));
     *resp.status_mut() = status;
     if let Ok(v) = ctype.parse() {
         resp.headers_mut().insert(header::CONTENT_TYPE, v);
@@ -383,7 +482,26 @@ async fn forward(s: &AppState, port: u16, path: &str, body: Value) -> Response {
 }
 
 async fn passthrough(s: AppState, path: &str, task: Task, mut body: Value) -> Response {
-    let (d, port) = match route(&s, body["model"].as_str(), task) {
+    if !body.is_object() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "expected a JSON object",
+        );
+    }
+    if s.pool.participants().is_some() && !inline_media(&body) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "shared models accept inline media only. Send an image as a base64 data URL",
+        );
+    }
+    let cache_key = if body["cache_prompt"].as_bool() == Some(false) {
+        None
+    } else {
+        body["prompt_cache_key"].as_str()
+    };
+    let (d, lease) = match route(&s, body["model"].as_str(), task, cache_key) {
         Ok(x) => x,
         Err(r) => return r,
     };
@@ -394,8 +512,30 @@ async fn passthrough(s: AppState, path: &str, task: Task, mut body: Value) -> Re
             format!("{} ({}) doesn't serve {path}", d.name, d.engine.info().name),
         );
     }
+    // The hint is for Tendril's router. llama.cpp verifies the actual
+    // prompt prefix independently. Preserve other engines' API fields.
+    if d.model.engine == tendril_engines::engines::llamacpp::ID {
+        if let Some(fields) = body.as_object_mut() {
+            fields.remove("prompt_cache_key");
+        }
+    }
     body["model"] = json!(d.model.served_name);
-    forward(&s, port, path, body).await
+    forward(&s, lease, path, body).await
+}
+
+// Don't ask the coordinator's engine to fetch arbitrary remote or file URLs.
+fn inline_media(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().all(inline_media),
+        Value::Object(fields) => fields.iter().all(|(k, v)| match k.as_str() {
+            "image_url" | "audio_url" | "video_url" | "input_image" => v
+                .as_str()
+                .or_else(|| v.get("url")?.as_str())
+                .is_some_and(|u| u.starts_with("data:") && u.contains(";base64,")),
+            _ => inline_media(v),
+        }),
+        _ => true,
+    }
 }
 
 async fn chat(State(s): State<AppState>, Json(body): Json<Value>) -> Response {
@@ -411,7 +551,7 @@ async fn embeddings(State(s): State<AppState>, Json(body): Json<Value>) -> Respo
 }
 
 async fn images(State(s): State<AppState>, Json(mut body): Json<Value>) -> Response {
-    let (d, port) = match route(&s, body["model"].as_str(), Task::ImageGeneration) {
+    let (d, lease) = match route(&s, body["model"].as_str(), Task::ImageGeneration, None) {
         Ok(x) => x,
         Err(r) => return r,
     };
@@ -426,10 +566,10 @@ async fn images(State(s): State<AppState>, Json(mut body): Json<Value>) -> Respo
         Api::OpenAi => {
             body["model"] = json!(d.model.served_name);
             body.as_object_mut().map(|o| o.remove("negative_prompt"));
-            forward(&s, port, "/v1/images/generations", body).await
+            forward(&s, lease, "/v1/images/generations", body).await
         }
         Api::Native => {
-            let base = format!("http://127.0.0.1:{port}");
+            let base = format!("http://127.0.0.1:{}", lease.port);
             match d.engine.images(&s.client, &base, &d.model, body).await {
                 Ok(v) => Json(v).into_response(),
                 Err(e) => err(StatusCode::BAD_GATEWAY, "engine_error", format!("{e:#}")),
@@ -483,7 +623,7 @@ async fn transcriptions(State(s): State<AppState>, mut mp: Multipart) -> Respons
         .get("model")
         .and_then(|v| v.as_str())
         .map(String::from);
-    let (d, port) = match route(&s, model.as_deref(), Task::Transcription) {
+    let (d, lease) = match route(&s, model.as_deref(), Task::Transcription, None) {
         Ok(x) => x,
         Err(r) => return r,
     };
@@ -494,7 +634,7 @@ async fn transcriptions(State(s): State<AppState>, mut mp: Multipart) -> Respons
             format!("{} doesn't transcribe audio", d.name),
         );
     }
-    let base = format!("http://127.0.0.1:{port}");
+    let base = format!("http://127.0.0.1:{}", lease.port);
     match d
         .engine
         .transcribe(

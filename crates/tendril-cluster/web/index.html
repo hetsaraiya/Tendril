@@ -142,6 +142,12 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
   .card { overflow-x: auto; }
   td, th { padding: 6px 4px; }
 }
+body[data-member] :is(#add-btn,#lock,#detect-btn,#lan-join,#activity,#stop-btn) { display:none !important; }
+#group { margin-bottom:20px; }
+#group .name { font-size:17px; }
+.shares { display:flex; flex-wrap:wrap; gap:9px 24px; margin:9px 0 14px; }
+.shares span { display:flex; align-items:center; gap:6px; }
+.shares i { width:9px; height:9px; border-radius:50%; flex:none; }
 </style>
 </head>
 <body>
@@ -154,6 +160,7 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 </header>
 
 <div id="view-cluster" class="wrap">
+  <section id="group" class="card" hidden aria-live="polite"></section>
   <h2>Models <span class="grow"></span><button class="btn small" id="add-btn">+ Add model</button></h2>
   <div id="models"></div>
 
@@ -165,14 +172,14 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 
   <h2>Machines <span class="grow"></span><button class="btn small" id="detect-btn" title="Look for newly installed engines">Check engines again</button></h2>
   <div class="grid" id="machines"></div>
-  <div class="note info" style="margin-top:12px">
+  <div class="note info" id="lan-join" style="margin-top:12px">
     <b class="t">Add a machine</b>
-    Run this on another machine on your network (it needs Tendril and at least one engine):
+    On another machine on your network, replace the placeholder with the private token shown in the server terminal.
     <div class="cmd"><code id="join"></code><button class="btn small" data-copy="#join">Copy</button></div>
   </div>
 
-  <h2>Activity</h2>
-  <div class="card"><div class="events" id="events"></div></div>
+  <div id="activity"><h2>Activity</h2>
+  <div class="card"><div class="events" id="events"></div></div></div>
   <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="btn danger small" id="stop-btn" hidden>Stop cluster</button></div>
 </div>
 
@@ -211,7 +218,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtB = b => { b = Number(b || 0); const u = ["B","KiB","MiB","GiB","TiB"]; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(b < 10 ? 2 : 1) : b) + " " + u[i]; };
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
-const S = { st: null, token: store.get("tendril-token"), engine: null, plan: null, planReq: null, trusted: false, busy: false,
+const member = document.body.hasAttribute("data-member");
+const S = { st: null, token: member ? null : store.get("tendril-token"), engine: null, plan: null, planReq: null, trusted: false, busy: false,
   chat: { model: store.get("tendril-chat-model"), thread: [], images: [], abort: null } };
 const TASK = { chat: "Chat", image_generation: "Images", transcription: "Speech → text" };
 const COLORS = ["#16a34a", "#2563eb", "#9333ea", "#ea580c", "#0891b2", "#db2777", "#65a30d", "#ca8a04"];
@@ -220,7 +228,7 @@ function toast(t) { const e = $("#toast"); e.textContent = t; e.classList.add("o
 async function api(path, body, method) {
   const opt = { method: method || (body === undefined ? "GET" : "POST"), headers: {} };
   if (body !== undefined) { opt.headers["content-type"] = "application/json"; opt.body = JSON.stringify(body); }
-  if (S.token) opt.headers.authorization = "Bearer " + S.token;
+  if (!member && S.token && body !== undefined) opt.headers.authorization = "Bearer " + S.token;
   const r = await fetch(path, opt);
   if (r.status === 204 || r.status === 202) return {};
   const v = await r.json().catch(() => ({}));
@@ -273,6 +281,26 @@ function render() {
   const st = S.st; if (!st) return;
   $("#cluster").textContent = `cluster ${st.cluster} · ${st.machines.length} machine${st.machines.length === 1 ? "" : "s"} · v${st.version}`;
   $("#join").textContent = st.join || "";
+  $("#lan-join").hidden = !!st.participants;
+  $("#group").hidden = !st.participants;
+  if (st.participants) {
+    const n = st.machines.length;
+    const total = st.machines.reduce((t,m) => t + m.usable_memory, 0);
+    const remaining = st.participants - n;
+    const d = st.deployments[0];
+    const summary = remaining ? `Waiting for ${remaining} more machine${remaining === 1 ? "" : "s"}`
+      : !d ? (member ? "Waiting for the host to choose a model" : "Everyone is connected. Choose a GGUF to share.")
+      : d.status === "failed" ? "The shared model stopped. The host can remove it and reload once everyone is back."
+      : d.status === "ready" ? `One model · ${d.plan.concurrency} simultaneous chats · ${d.plan.context} tokens per chat`
+      : "Loading the shared model. Keep each machine connected.";
+    $("#cluster").textContent = st.cluster + (member ? " · member" : " · host");
+    $("#group").innerHTML = `<div class="row between"><span class="name">${n} / ${st.participants} machines</span><b>${fmtB(total)} shared</b></div>
+      <div class="sub" style="margin:6px 0">${esc(summary)}</div>
+      <div class="tiny">${member ? "The host receives your prompts and controls the model." : "Share only the invite from the host terminal. Keep the controls token private."} The split reserves space for context and working memory.</div>`;
+    $("#add-btn").hidden = member || !!d;
+    if (d) $("#add").hidden = true;
+    S.engine = "llama.cpp";
+  }
   renderModels(); renderMachines(); renderEvents();
   if (!$("#add").hidden) renderEngines();
   if (!$("#view-chat").hidden) renderChatBar();
@@ -280,21 +308,34 @@ function render() {
 
 function statusPill(s) { return `<span class="pill ${s === "ready" ? "ready" : s === "failed" ? "failed" : "loading"}"><span class="dot"></span>${esc(s)}</span>`; }
 
+function hostCount(plan) { return new Set(plan.stages.map((s,i) => s.key ?? i)).size; }
+function layoutLabel(plan) {
+  const hosts = hostCount(plan), copies = plan.stages.filter(s => s.serves_api).length;
+  const devices = plan.stages.filter(s => s.device || (S.st?.participants && ["CUDA","Metal"].includes(s.backend))).length;
+  return [hosts + (hosts === 1 ? " machine" : " machines"), devices ? devices + (devices === 1 ? " GPU" : " GPUs") : "", copies > 1 ? copies + " replicas" : ""].filter(Boolean).join(" · ");
+}
+function sharedLayers(plan) {
+  if (!S.st.participants) return "";
+  const tiles = plan.stages.map((s,i) => `<div style="flex:${Math.max(.01, s.weight_pct)};background:${COLORS[i]}">${Math.round(s.weight_pct)}%</div>`);
+  const labels = plan.stages.map((s,i) => `<span><i style="background:${COLORS[i]}"></i><b>${esc(s.machine)}</b> · layers ${s.layers[0]}–${s.layers[1] - 1} · ${fmtB(s.weight_bytes)}</span>`);
+  return `<div class="split" aria-label="Planned weight distribution">${tiles.join("")}</div><div class="tiny shares">${labels.join("")}</div>`;
+}
 function renderModels() {
   const deps = S.st.deployments;
-  if (!deps.length) { $("#models").innerHTML = `<div class="empty">No model loaded yet. ${S.token ? "Press <b>+ Add model</b>." : "Unlock with the cluster token, then add one."}</div>`; return; }
+  if (!deps.length) { $("#models").innerHTML = `<div class="empty">No model loaded yet. ${member ? "Chat will be available here when the host loads one." : S.token ? "Press <b>+ Add model</b>." : "Unlock with the cluster token, then add one."}</div>`; return; }
   $("#models").innerHTML = `<div class="grid">${deps.map(d => {
     const roles = d.roles.map(r => {
       const pct = r.total ? Math.round(100 * r.done / r.total) : null;
       return `<div style="margin-top:8px"><div class="row between"><span class="sub"><b style="color:var(--text)">${esc(r.machine_name)}</b> · ${esc(r.id)}${r.serves_api ? " ★" : ""}</span><span class="tiny">${esc(r.state)}${pct !== null ? " " + pct + "%" : ""}</span></div>
-        ${pct !== null && r.state !== "ready" ? `<div class="bar"><div style="width:${pct}%"></div></div><div class="tiny">${esc(r.detail)} · ${fmtB(r.done)} of ${fmtB(r.total)}</div>` : r.detail ? `<div class="tiny">${esc(r.detail)}</div>` : ""}
+        ${pct !== null && r.state !== "ready" ? `<div class="bar"><div style="width:${pct}%"></div></div><div class="tiny">${esc(r.detail || "Downloading")} · ${fmtB(r.done)} of ${fmtB(r.total)}</div>` : r.detail ? `<div class="tiny">${esc(r.detail)}</div>` : ""}
         ${r.log && r.log.length ? `<details><summary>engine output</summary><div class="log">${esc(r.log.join("\n"))}</div></details>` : ""}</div>`;
     }).join("");
     const p = d.plan;
     return `<div class="card">
       <div class="row between"><span class="name" title="${esc(d.name)}">${esc(d.name)}</span>${statusPill(d.status)}</div>
-      <div class="sub">${esc(d.engine_name)} · ${TASK[d.task] || d.task}${d.vision ? " · sees images" : ""} · ${p.stages.length} machine${p.stages.length === 1 ? "" : "s"}${p.tokens_per_sec ? ` · ~${p.tokens_per_sec.toFixed(1)} tok/s` : ""}</div>
-      ${d.reason ? `<div class="note bad">${esc(d.reason)}</div>` : ""}
+      <div class="sub">${esc(d.engine_name)} · ${TASK[d.task] || d.task}${d.vision ? " · sees images" : ""} · ${layoutLabel(p)}${p.tokens_per_sec ? ` · ~${p.tokens_per_sec.toFixed(1)} tok/s` : ""}</div>
+      ${sharedLayers(p)}
+      ${d.reason ? `<div class="note ${d.status === "ready" ? "warn" : "bad"}">${esc(d.reason)}</div>` : ""}
       ${roles}
       <div class="row" style="margin-top:12px">
         ${d.status === "ready" ? `<button class="btn small" data-chat="${esc(d.name)}">${d.task === "chat" ? "Chat" : d.task === "image_generation" ? "Generate" : "Transcribe"}</button>` : ""}
@@ -320,9 +361,9 @@ function renderMachines() {
       <div class="sub">${esc(m.chip)} · ${esc(m.backend)}${m.gpu_cores ? ` · ${m.gpu_cores} GPU cores` : ""} · ${m.cpu_cores} CPU cores</div>
       <div class="bar"><div style="width:${100 * used / Math.max(1, m.usable_memory)}%"></div></div>
       <div class="tiny">${fmtB(used)} promised to models · ${fmtB(m.free_memory)} free of ${fmtB(m.usable_memory)} usable</div>
-      <div class="tiny">~${m.bandwidth_gbs.toFixed(0)} GB/s memory${m.measured ? " (measured)" : ""} · ~${m.tflops.toFixed(2)} TFLOP/s${m.on_battery ? " · on battery" : ""}</div>
+      <div class="tiny">${S.st.participants ? (m.local ? "Coordinates the model" : `Encrypted · ${esc(m.connection || "connecting")}${m.rtt_ms != null ? " · " + m.rtt_ms.toFixed(1) + " ms RTT" : ""}`) : `~${m.bandwidth_gbs.toFixed(0)} GB/s memory${m.measured ? " (measured)" : ""} · ~${m.tflops.toFixed(2)} TFLOP/s${m.on_battery ? " · on battery" : ""}`}</div>
       <div class="chips">${(m.engines || []).map(d => `<span class="chip ${d.ready ? "ok" : "no"}" title="${esc(d.ready ? (d.version || "installed") + " · " + (d.accelerators || []).join("+") : "not installed")}">${esc(engineName(d.engine))}</span>`).join("")}</div>
-      ${!ready.length ? `<div class="note warn">No engine installed here, so it can't run models yet. Pick an engine under <b>Add model</b> to see what to install.</div>` : ""}
+      ${!ready.length && !member ? `<div class="note warn">No engine installed here, so it can't run models yet. Pick an engine under <b>Add model</b> to see what to install.</div>` : ""}
       ${m.roles.length ? `<div class="tiny" style="margin-top:8px">Running: ${m.roles.map(r => esc(r[0].split("/").pop()) + " (" + esc(r[1]) + ", " + esc(r[2]) + ")").join(", ")}</div>` : ""}
     </div>`;
   }).join("");
@@ -354,7 +395,7 @@ function securityBadge(e) {
 }
 function splitLabel(m) { return { single: "one machine", layers: "splits layers across any machines", homogeneous: "splits across identical GPU machines", engine_managed: "forms its own cluster" }[m] || m; }
 function renderEngines() {
-  const es = S.st.engines;
+  const es = S.st.engines.filter(e => !S.st.participants || e.id === "llama.cpp");
   $("#engines").innerHTML = es.map(e => {
     const r = readyOn(e.id);
     return `<div class="card ${S.engine === e.id ? "sel" : ""}" data-engine="${esc(e.id)}" style="cursor:pointer">
@@ -377,11 +418,12 @@ function renderEnginePanel() {
     const missing = (d.missing || []).map(x => `<div style="margin-top:6px"><b>${esc(x.name)}</b> <span class="sub">— ${esc(x.why)}</span>${x.install ? `<div class="cmd"><code>${esc(x.install)}</code><button class="btn small" data-copy="${esc(x.install)}">Copy</button></div>` : ""}</div>`).join("");
     return `<tr><td><b>${esc(m.name)}</b><div class="tiny">${esc(m.os)} · ${esc(m.backend)}</div></td>
       <td>${d.ready ? `<span class="pill ready">✓ ready</span> <span class="tiny">${esc(d.version || "")}${(d.accelerators || []).length ? " · " + esc(d.accelerators.join("+")) : ""}</span>` : `<span class="pill bad">✗ missing</span>`}
+      ${(d.cuda_devices || []).map(g => `<div class="tiny">${esc(g.id)} · ${esc(g.model)} · ${fmtB(g.free)} free of ${fmtB(g.total)} at last check</div>`).join("")}
       ${d.ready && d.missing?.length ? `<div class="tiny" style="margin-top:6px">Optional:</div>` : ""}${missing}
       ${(d.notes || []).map(n => `<div class="tiny" style="margin-top:4px">${esc(n)}</div>`).join("")}</td></tr>`;
   }).join("");
   const status = `${!r.ready.length ? `<div class="note bad"><b class="t">${esc(e.name)} isn't installed on any machine yet.</b>Install it on at least one machine with the commands below, then press <b>Check again</b>. Machines without it are left out of the plan.</div>`
-      : r.ready.length < r.total ? `<div class="note warn"><b class="t">${esc(e.name)} is ready on ${r.ready.length} of ${r.total} machines.</b>The others are left out of the plan until it's installed there.</div>` : ""}
+      : r.ready.length < r.total ? `<div class="note warn"><b class="t">${esc(e.name)} is ready on ${r.ready.length} of ${r.total} machines.</b>${S.st.participants ? "Install the same RPC-enabled build on every machine." : "Install the engine on the others to include them."}</div>` : ""}
     ${e.security.kind === "trusted_network_only" ? `<div class="note warn"><b class="t">⚠ Splitting a model across machines needs a trusted network</b>${esc(e.security.what)} ${esc(e.security.risk)}</div>` : ""}
     ${e.security.kind === "tendril_tunnel" ? `<div class="note good"><b class="t">🔒 Encrypted by Tendril</b>${esc(e.security.what)}</div>` : ""}
     <div class="card" style="margin-top:10px"><table><tr><th style="width:28%">Machine</th><th>${esc(e.name)}</th></tr>${rows}</table>
@@ -402,9 +444,12 @@ function renderEnginePanel() {
       <div class="tiny" style="margin-top:4px">${esc(e.model_hint)} · e.g. <a href="#" id="m-example">${esc(e.example_model)}</a></div>
       <details><summary>Options</summary><div class="fields">
         <div><label class="f">Quantization</label><input class="in" id="m-quant" placeholder="engine default"></div>
-        <div><label class="f">Context (tokens)</label><input class="in" id="m-ctx" type="number" placeholder="8192"></div>
-        <div><label class="f">Conversations at once</label><input class="in" id="m-conc" type="number" placeholder="${e.tasks[0] === "chat" ? 4 : 1}"></div>
-        ${e.multi_machine !== "single" ? `<div><label class="f">At least N machines</label><input class="in" id="m-min" type="number" placeholder="1"></div>` : ""}
+        ${e.id === "llama.cpp" ? `<div><label class="f"><input type="checkbox" id="m-text-only"> Text only</label><div class="tiny">Skip the vision projector to save memory. Image input will be off.</div></div>` : ""}
+        <div><label class="f">Context (tokens)</label><input class="in" id="m-ctx" type="number" placeholder="${S.st.default_context || 8192}"></div>
+        <div><label class="f">Conversations at once</label><input class="in" id="m-conc" type="number" placeholder="${e.tasks[0] === "chat" ? (S.st.default_concurrency || 4) : 1}"></div>
+        ${!S.st.participants && e.multi_machine !== "single" ? `<div><label class="f">At least N machines</label><input class="in" id="m-min" type="number" min="1" placeholder="1"></div>` : ""}
+        ${!S.st.participants && e.id === "llama.cpp" ? `<div><label class="f" for="m-replicas">CUDA replicas</label><input class="in" id="m-replicas" type="number" min="1" max="256" placeholder="Automatic" aria-describedby="replica-help"><div class="tiny" id="replica-help">Use 1 to pin a copy. Additional copies each need a GPU and share the conversation slots evenly.</div></div>` : ""}
+        ${!S.st.participants && e.id === "llama.cpp" ? `<div><label class="f" for="m-split">Blocks on first machine</label><input class="in" id="m-split" type="number" min="1" placeholder="Automatic" aria-describedby="split-help"><div class="tiny" id="split-help">For a two-machine split, leave replicas empty. The second machine runs the remaining blocks.</div></div>` : ""}
       </div></details>
       <div class="row" style="margin-top:12px"><button class="btn primary" id="plan-btn" ${r.ready.length ? "" : "disabled"}>Show the plan</button><span class="tiny">Nothing is downloaded until you confirm.</span></div>
     </div>
@@ -419,13 +464,20 @@ function planRequest() {
   const n = id => { const v = parseInt($(id)?.value); return isNaN(v) ? undefined : v; };
   const req = { engine: S.engine, model: ($("#m-model").value || $("#m-model").placeholder).trim() };
   const q = $("#m-quant").value.trim(); if (q) req.quantize = q;
+  if ($("#m-text-only")?.checked) req.text_only = true;
   if (n("#m-ctx")) req.context = n("#m-ctx");
   if (n("#m-conc")) req.concurrency = n("#m-conc");
   if ($("#m-min") && n("#m-min")) req.min_machines = n("#m-min");
+  const replicas = $("#m-replicas");
+  if (replicas?.value) req.replicas = Number(replicas.value);
+  const split = $("#m-split");
+  if (split?.value) req.split_at = Number(split.value);
   return req;
 }
 async function doPlan() {
   if (needToken()) return;
+  if ($("#m-replicas") && !$("#m-replicas").reportValidity()) return;
+  if ($("#m-split") && !$("#m-split").reportValidity()) return;
   const req = planRequest(); S.planReq = req; S.trusted = false;
   $("#plan").innerHTML = `<div class="card" style="margin-top:12px"><span class="sub">Looking at ${esc(req.model)} and the machines…</span></div>`;
   try { S.plan = await api("/api/plan", req); } catch (e) { S.plan = { error: e.message }; }
@@ -438,20 +490,22 @@ function renderPlan() {
   const unavailable = p.unavailable.length ? `<div class="note warn"><b class="t">Left out (no ${esc(p.engine.name)}):</b>${p.unavailable.map(u => `<div style="margin-top:4px"><b>${esc(u.machine)}</b>: missing ${u.missing.map(m => esc(m.name) + (m.install ? ` — <code>${esc(m.install)}</code>` : "")).join("; ") || "the engine"}</div>`).join("")}</div>` : "";
   if (!p.fits) { el.innerHTML = `<h2>4. Plan</h2><div class="note bad"><b class="t">${esc(p.model)} can't run here</b>${esc(p.reason || "")}</div>${unavailable}`; return; }
   const total = p.stages.reduce((a, s) => a + s.weight_bytes, 0) || 1;
-  const strip = p.stages.length > 1 ? `<div class="split">${p.stages.map((s, i) => `<div style="flex:${Math.max(s.weight_bytes / total, .04)};background:${COLORS[i % COLORS.length]}" title="${esc(s.machine)}">${esc(s.machine)}</div>`).join("")}</div>` : "";
+  const replicated = p.stages.filter(s => s.serves_api).length > 1;
+  const strip = !replicated && p.stages.length > 1 ? `<div class="split">${p.stages.map((s, i) => `<div style="flex:${Math.max(s.weight_bytes / total, .04)};background:${COLORS[i % COLORS.length]}" title="${esc(s.machine)}">${esc(s.machine)}</div>`).join("")}</div>` : "";
   const layers = s => s.layers[1] > s.layers[0] ? `${s.layers[0]}–${s.layers[1] - 1}` : "–";
   const table = `<table><tr><th>Machine</th><th>Layers</th><th class="num">Weights</th><th class="num">Memory</th><th>Moves over the network</th></tr>
     ${p.stages.map((s, i) => `<tr><td><span style="display:inline-block;width:9px;height:9px;border-radius:3px;background:${COLORS[i % COLORS.length]};margin-right:6px"></span><b>${esc(s.machine)}</b>${s.serves_api ? " ★" : ""}<div class="tiny">${esc(s.backend)}</div></td>
-      <td>${layers(s)}</td><td class="num">${fmtB(s.weight_bytes)}<div class="tiny">${s.weight_pct.toFixed(0)}%</div></td>
+      <td>${layers(s)}</td><td class="num">${fmtB(s.weight_bytes)}<div class="tiny">${replicated ? "full copy" : s.weight_pct.toFixed(0) + "%"}</div></td>
       <td class="num">${fmtB(s.memory_needed)}<div class="tiny">of ${fmtB(s.memory_free)} free</div></td><td class="sub">${esc(s.transfer)}</td></tr>`).join("")}</table>`;
   const sec = p.needs_trusted_network
     ? `<div class="note warn"><b class="t">⚠ This split needs a trusted network</b>${esc(p.security)}<div style="margin-top:6px">${esc(p.risk || "")}</div>
         <label class="consent"><input type="checkbox" id="trust" ${S.trusted ? "checked" : ""}> These machines are on a private network I trust, and I accept that this model's traffic between them is not encrypted.</label>
         <div class="tiny" style="margin-top:6px">Or keep it on one machine: set “At least N machines” to 1 and pick an engine that runs it alone, or use llama.cpp, whose split traffic Tendril encrypts.</div></div>`
-    : `<div class="note good"><b class="t">🔒 ${p.stages.length > 1 ? "Traffic between machines is encrypted" : "Runs on one machine"}</b>${esc(p.security)}</div>`;
+    : `<div class="note good"><b class="t">🔒 ${hostCount(p) > 1 ? "Traffic between machines is encrypted" : "Runs on one machine"}</b>${esc(p.security)}</div>`;
   el.innerHTML = `<h2>4. Plan</h2><div class="card">
       <div class="row between"><span class="name">${esc(p.model)}</span><span class="sub">${esc(p.engine.name)} · ${TASK[p.task] || p.task}${p.vision ? " · sees images" : ""}</span></div>
       <div class="sub">${p.layered ? p.layers + " layers · " : ""}${fmtB(p.weight_bytes)} · ${p.context} tokens × ${p.concurrency} conversations${p.tokens_per_sec ? ` · ~${p.tokens_per_sec.toFixed(1)} tok/s predicted` : ""}</div>
+      <div class="sub">${layoutLabel(p)}</div>
       ${strip}${table}
       ${p.notes.length ? `<div class="tiny" style="margin-top:8px">${p.notes.map(esc).join(" · ")}</div>` : ""}
       ${sec}${unavailable}
@@ -486,7 +540,7 @@ function renderChatBar() {
   if (sel.innerHTML !== opts) sel.innerHTML = opts || `<option>no model ready</option>`;
   const d = current();
   const kind = d ? d.task : null;
-  $("#chat-kind").textContent = d ? (TASK[kind] || kind) + (d.vision ? " · sees images" : "") : "load a model first";
+  $("#chat-kind").textContent = d ? (TASK[kind] || kind) + (d.vision ? " · sees images" : "") : member ? "waiting for the host" : "load a model first";
   $("#img-size").hidden = kind !== "image_generation";
   $("#attach").hidden = !(d && (d.vision || kind === "transcription"));
   $("#file").accept = kind === "transcription" ? "audio/*" : "image/*";
@@ -518,7 +572,7 @@ function renderThread() {
   const th = $("#thread"), d = current();
   if (!S.chat.thread.length) {
     th.innerHTML = `<div class="welcome"><svg viewBox="0 0 32 32" width="34" height="34"><path d="M16 29c0-9 0-14 6-19M16 20c-2-4-6-6-10-6 1 5 4 8 10 6zM22 10c2-3 5-4 8-4-1 4-4 6-8 4z" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round"/></svg>
-      <h1>${d ? esc(d.name.split("/").pop()) : "No model is ready"}</h1><div>${d ? (d.task === "image_generation" ? "Describe an image to generate." : d.task === "transcription" ? "Attach an audio file to transcribe it." : d.vision ? "Ask anything — you can attach images too." : "Ask anything.") : "Load one on the Cluster tab."}</div></div>`;
+      <h1>${d ? esc(d.name.split("/").pop()) : "No model is ready"}</h1><div>${d ? (d.task === "image_generation" ? "Describe an image to generate." : d.task === "transcription" ? "Attach an audio file to transcribe it." : d.vision ? "Ask anything — you can attach images too." : "Ask anything.") : member ? "The host will load the shared model. See the Cluster tab for progress." : "Load one on the Cluster tab."}</div></div>`;
     return;
   }
   th.innerHTML = S.chat.thread.map(m => {
@@ -530,6 +584,13 @@ function renderThread() {
 $("#input").oninput = () => { const t = $("#input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; };
 $("#input").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
 $("#send").onclick = () => send();
+function chatCacheOptions(d, thread) {
+  if (d.engine !== "llama.cpp" || d.roles.filter(r => r.serves_api && r.state === "ready").length < 2) return {};
+  // Keep the hint only on the first local message. Resetting the thread
+  // discards it, and the messages sent to the model never include it.
+  thread[0].cacheKey ??= "chat-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
+  return { prompt_cache_key: thread[0].cacheKey, cache_prompt: true };
+}
 async function send() {
   const d = current(); if (!d) { toast("No model is ready"); return; }
   const text = $("#input").value.trim();
@@ -548,7 +609,7 @@ async function send() {
   S.chat.abort = new AbortController();
   try {
     const r = await fetch("/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, signal: S.chat.abort.signal,
-      body: JSON.stringify({ model: d.name, messages, stream: true, stream_options: { include_usage: true } }) });
+      body: JSON.stringify({ model: d.name, messages, stream: true, stream_options: { include_usage: true }, ...chatCacheOptions(d, S.chat.thread) }) });
     if (!r.ok) { const v = await r.json().catch(() => ({})); throw new Error(v.error?.message || r.statusText); }
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "", usage = null;
     for (;;) {
@@ -600,7 +661,7 @@ renderLock();
 setView(store.get("tendril-view") === "chat" ? "chat" : "cluster");
 refresh();
 setInterval(refresh, 2000);
-try { const es = new EventSource("/api/events"); es.onmessage = () => { clearTimeout(es._t); es._t = setTimeout(refresh, 150); }; } catch {}
+if (!member) try { const es = new EventSource("/api/events"); es.onmessage = () => { clearTimeout(es._t); es._t = setTimeout(refresh, 150); }; } catch {}
 </script>
 </body>
 </html>

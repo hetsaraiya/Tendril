@@ -5,9 +5,10 @@
 
 use crate::proto::{Msg, Peer, RoleState, PROTOCOL};
 use crate::tunnel::{Forwarder, Route, Targets};
-use crate::{fetch, token, wire};
-use anyhow::{bail, Context, Result};
+use crate::{fetch, friends, pool::Pool, token, wire};
+use anyhow::{bail, ensure, Context, Result};
 use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -84,6 +85,22 @@ struct Agent {
     tunnel_port: u16,
     roles: Mutex<HashMap<String, Running>>,
     engines: tokio::sync::Mutex<Option<Vec<Detection>>>,
+    transport: Transport,
+}
+
+enum Transport {
+    Lan(IpAddr),
+    Host(Arc<Pool>),
+    Member(Arc<friends::Member>),
+}
+
+/// Dropping the caller's future (including Ctrl-C) must stop children too.
+struct StopOnDrop(Arc<Agent>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.stop_all();
+    }
 }
 
 enum End {
@@ -92,13 +109,45 @@ enum End {
 }
 
 pub async fn run(opts: AgentOptions, ev: EventFn) -> Result<()> {
+    let bind = match opts.server.parse::<SocketAddr>() {
+        Ok(SocketAddr::V6(_)) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        _ => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+    };
+    run_on(opts, ev, bind).await
+}
+
+/// Bind encrypted tunnels to the requested private interface.
+pub async fn run_on(opts: AgentOptions, ev: EventFn, bind: IpAddr) -> Result<()> {
+    run_inner(opts, ev, Transport::Lan(bind)).await
+}
+
+pub async fn run_host(opts: AgentOptions, ev: EventFn, pool: Arc<Pool>) -> Result<()> {
+    ensure!(
+        opts.local && pool.participants().is_some(),
+        "missing local group"
+    );
+    run_inner(opts, ev, Transport::Host(pool)).await
+}
+
+pub async fn run_member(opts: AgentOptions, ev: EventFn, member: friends::Member) -> Result<()> {
+    ensure!(!opts.local, "a member cannot claim the host's seat");
+    run_inner(opts, ev, Transport::Member(Arc::new(member))).await
+}
+
+async fn run_inner(opts: AgentOptions, ev: EventFn, transport: Transport) -> Result<()> {
     let psk = token::psk(&opts.token);
-    let listener = TcpListener::bind(("0.0.0.0", opts.tunnel_port))
-        .await
-        .with_context(|| format!("cannot listen on tunnel port {}", opts.tunnel_port))?;
-    let tunnel_port = listener.local_addr()?.port();
     let targets = Targets::default();
-    tokio::spawn(crate::tunnel::serve(listener, psk, targets.clone()));
+    let mut tasks = tokio::task::JoinSet::new();
+    let tunnel_port = if let Transport::Lan(bind) = &transport {
+        let listener = TcpListener::bind(SocketAddr::new(*bind, opts.tunnel_port))
+            .await
+            .with_context(|| format!("cannot listen on tunnel port {}", opts.tunnel_port))?;
+        let port = listener.local_addr()?.port();
+        tasks.spawn(crate::tunnel::serve(listener, psk, targets.clone()));
+        port
+    } else {
+        0
+    };
     let agent = Arc::new(Agent {
         opts,
         psk,
@@ -107,7 +156,9 @@ pub async fn run(opts: AgentOptions, ev: EventFn) -> Result<()> {
         tunnel_port,
         roles: Mutex::new(HashMap::new()),
         engines: tokio::sync::Mutex::new(None),
+        transport,
     });
+    let _cleanup = StopOnDrop(agent.clone());
     let machine = rand::random::<u64>() | 1;
     let mut backoff = Duration::from_secs(1);
     let ev = agent.ev.clone();
@@ -123,7 +174,7 @@ pub async fn run(opts: AgentOptions, ev: EventFn) -> Result<()> {
                 ev(AgentEvent::Rejected {
                     reason: reason.clone(),
                 });
-                if agent.opts.once {
+                if agent.opts.once || matches!(agent.transport, Transport::Member(_)) {
                     bail!(reason);
                 }
             }
@@ -142,6 +193,9 @@ pub async fn run(opts: AgentOptions, ev: EventFn) -> Result<()> {
                 }
                 let msg = format!("{e:#}");
                 if msg.contains("wrong cluster token") || msg.contains("authentication") {
+                    if matches!(agent.transport, Transport::Member(_)) {
+                        bail!("the host did not accept this invite. Get a fresh one from the host");
+                    }
                     ev(AgentEvent::Rejected {
                         reason: "the server rejected our token — check `--token`".into(),
                     });
@@ -162,10 +216,46 @@ pub async fn run(opts: AgentOptions, ev: EventFn) -> Result<()> {
 }
 
 impl Agent {
+    /// A group can spend a long time waiting for people and downloading
+    /// weights. Recheck on the machine about to allocate, including the host.
+    async fn recheck_reservation(&self, launch: &Launch) -> Result<Detection> {
+        let previous = self.detections(false).await;
+        let current = self.detections(true).await;
+        let before = previous.first().context("missing prior engine detection")?;
+        let now = current.first().context("missing local engine detection")?;
+        let opts = self.opts.clone();
+        let mut node = tokio::task::spawn_blocking(move || {
+            crate::machine::this_machine(opts.name.as_deref(), opts.max_memory)
+        })
+        .await?;
+        crate::pool::shared::apply_device(&mut node, now);
+        crate::machine::apply_memory_cap(&mut node, self.opts.max_memory);
+        let reserve = launch.extra["reserve_bytes"]
+            .as_u64()
+            .context("missing reservation")?;
+        check_available(before, now, reserve, node.usable_memory)?;
+        Ok(now.clone())
+    }
+
     async fn detections(&self, fresh: bool) -> Vec<Detection> {
         let mut g = self.engines.lock().await;
         if fresh || g.is_none() {
-            let d = tendril_engines::detect_all().await;
+            let mut d = if matches!(self.transport, Transport::Lan(_)) {
+                tendril_engines::detect_all().await
+            } else {
+                let facts = tokio::task::spawn_blocking(tendril_engines::HostFacts::this_machine)
+                    .await
+                    .expect("host facts");
+                vec![
+                    tendril_engines::engines::llamacpp::detect_shared(&facts, self.opts.local)
+                        .await,
+                ]
+            };
+            for engine in &mut d {
+                if !engine.cuda_devices.is_empty() {
+                    engine.cuda_budget = self.opts.max_memory.map(|b| b.0);
+                }
+            }
             (self.ev)(AgentEvent::Engines {
                 found: d.iter().map(|x| (x.engine.clone(), x.ready)).collect(),
             });
@@ -175,14 +265,25 @@ impl Agent {
     }
 
     async fn session(self: Arc<Self>, machine: u64) -> Result<End> {
-        let conn = wire::connect(&self.opts.server, &self.psk).await?;
-        let (mut reader, mut writer) = (conn.reader, conn.writer);
         let opts = self.opts.clone();
-        let profile = tokio::task::spawn_blocking(move || {
+        let mut profile = tokio::task::spawn_blocking(move || {
             crate::machine::this_machine(opts.name.as_deref(), opts.max_memory)
         })
         .await?;
         let engines = self.detections(false).await;
+        if !matches!(self.transport, Transport::Lan(_)) {
+            crate::pool::shared::apply_device(&mut profile, &engines[0]);
+            crate::machine::apply_memory_cap(&mut profile, self.opts.max_memory);
+        }
+        let offered = profile.usable_memory.0;
+        let (conn, link) = match &self.transport {
+            Transport::Member(member) => {
+                let (control, link) = member.connect().await?;
+                (control, Some((member.clone(), link)))
+            }
+            _ => (wire::connect(&self.opts.server, &self.psk).await?, None),
+        };
+        let (mut reader, mut writer) = (conn.reader, conn.writer);
         writer
             .send(&Msg::Hello {
                 protocol: PROTOCOL,
@@ -194,7 +295,7 @@ impl Agent {
                 engines: serde_json::to_string(&engines)?,
             })
             .await?;
-        let lan_ip = match reader.recv().await? {
+        let lan_ip = match tokio::time::timeout(Duration::from_secs(30), reader.recv()).await?? {
             Msg::Welcome {
                 key,
                 cluster,
@@ -203,7 +304,7 @@ impl Agent {
                 (self.ev)(AgentEvent::Connected { name: key, cluster });
                 // The server's own agent is seen as 127.0.0.1; engines that
                 // listen on the LAN need this machine's real address.
-                if address == "127.0.0.1" {
+                if matches!(self.transport, Transport::Lan(_)) && address == "127.0.0.1" {
                     lan_address().unwrap_or(address)
                 } else {
                     address
@@ -213,18 +314,26 @@ impl Agent {
             other => bail!("unexpected reply {other:?}"),
         };
         let (out, mut out_rx) = mpsc::unbounded_channel::<Msg>();
-        let writer_task = tokio::spawn(async move {
+        let mut services = tokio::task::JoinSet::new();
+        if let Some((member, conn)) = link {
+            let targets = self.targets.clone();
+            services.spawn(async move { member.serve(conn, targets).await });
+        }
+        services.spawn(async move {
             while let Some(m) = out_rx.recv().await {
-                if writer.send(&m).await.is_err() {
-                    break;
-                }
+                writer.send(&m).await?;
             }
+            anyhow::Ok(())
         });
-        let result = loop {
-            let msg = match tokio::time::timeout(Duration::from_secs(20), reader.recv()).await {
-                Ok(Ok(m)) => m,
-                Ok(Err(e)) => break Err(e),
-                Err(_) => break Err(anyhow::anyhow!("server stopped responding")),
+        loop {
+            let msg = tokio::select! {
+                biased;
+                next = tokio::time::timeout(Duration::from_secs(20), reader.recv()) =>
+                    next.context("server stopped responding")??,
+                r = services.join_next() => {
+                    if let Some(done) = r { done??; }
+                    bail!("connection to the host ended");
+                }
             };
             match msg {
                 Msg::Ping { t } => {
@@ -252,6 +361,25 @@ impl Agent {
                             continue;
                         }
                     };
+                    if matches!(self.transport, Transport::Member(_)) {
+                        let busy = self
+                            .roles
+                            .lock()
+                            .unwrap()
+                            .values()
+                            .any(|r| !r.task.is_finished());
+                        if let Err(e) = check_worker(&deployment, &role, &peers, offered, busy) {
+                            let _ = out.send(Msg::RoleUpdate {
+                                deployment,
+                                role: role.id,
+                                state: RoleState::Failed {
+                                    error: e.to_string(),
+                                    log: vec![],
+                                },
+                            });
+                            continue;
+                        }
+                    }
                     self.start(
                         deployment,
                         role,
@@ -265,9 +393,7 @@ impl Agent {
                 Msg::Bye { reason, leave } => break Ok(End::Bye { reason, leave }),
                 _ => {}
             }
-        };
-        writer_task.abort();
-        result
+        }
     }
 
     fn start(
@@ -360,6 +486,62 @@ impl Agent {
             self.stop(&k);
         }
     }
+}
+
+fn check_available(
+    before: &Detection,
+    now: &Detection,
+    reserve: u64,
+    free: tendril_core::Bytes,
+) -> Result<()> {
+    ensure!(now.ready, "local llama.cpp is unavailable");
+    let same_device = match (before.shared_device(), now.shared_device()) {
+        (Some(a), Some(b)) => a.id == b.id && a.model == b.model && a.total == b.total,
+        _ => before.devices == 0 && now.devices == 0,
+    };
+    ensure!(
+        before.version == now.version && same_device,
+        "the engine or accelerator changed since planning. Rejoin and load again"
+    );
+    ensure!(
+        reserve != 0 && reserve <= free.0,
+        "the plan reserves {} here, but only {free} is available now. Free memory and reload",
+        tendril_core::Bytes(reserve)
+    );
+    Ok(())
+}
+
+/// An invitation grants exactly one loopback RPC worker. Verify the entire
+/// launch, including its environment and files, against our own template.
+fn check_worker(deployment: &str, role: &Role, peers: &[Peer], cap: u64, busy: bool) -> Result<()> {
+    ensure!(!busy, "already sharing this machine");
+    ensure!(
+        peers.is_empty()
+            && deployment
+                .strip_prefix('d')
+                .is_some_and(|i| i.parse::<u64>().is_ok())
+            && role
+                .id
+                .strip_prefix("rpc-")
+                .is_some_and(|i| i.parse::<u8>().is_ok()),
+        "unexpected worker identity or peers"
+    );
+    let layers: (u64, u64) = serde_json::from_value(role.launch.extra["layers"].clone())?;
+    let reserve = role.launch.extra["reserve_bytes"]
+        .as_u64()
+        .context("missing reservation")?;
+    ensure!(
+        layers.0 < layers.1 && reserve > 0 && reserve <= cap,
+        "invalid layer range or more memory requested than shared"
+    );
+    let mut expected =
+        tendril_engines::engines::llamacpp::rpc_role(&role.id, &role.machine, layers);
+    expected.launch.extra["reserve_bytes"] = reserve.into();
+    ensure!(
+        *role == expected,
+        "only a local llama.cpp RPC worker is allowed"
+    );
+    Ok(())
 }
 
 /// This machine's address on its LAN (the source address of the default
@@ -493,7 +675,7 @@ impl RoleCtx {
     /// at the address they use for the server.
     fn reachable(&self, p: &Peer) -> Peer {
         let mut p = p.clone();
-        if !self.agent.opts.local && p.host == "127.0.0.1" {
+        if !self.agent.opts.local && p.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
             let server_host = self
                 .agent
                 .opts
@@ -502,7 +684,11 @@ impl RoleCtx {
                 .map(|(h, _)| h.trim_matches(['[', ']']).to_string())
                 .unwrap_or_default();
             if let Some((_, port)) = p.tunnel.rsplit_once(':') {
-                p.tunnel = format!("{server_host}:{port}");
+                p.tunnel = if server_host.contains(':') {
+                    format!("[{server_host}]:{port}")
+                } else {
+                    format!("{server_host}:{port}")
+                };
             }
             p.host = server_host;
         }
@@ -614,11 +800,22 @@ impl RoleCtx {
                 .find(|(k, _)| k.is_empty())
                 .map(|(_, v)| *v)
                 .unwrap_or(0);
-            let route = if p.tunnel == format!("{}:{}", self.lan_ip, self.agent.tunnel_port)
-                || (self.agent.opts.local
-                    && p.tunnel == format!("127.0.0.1:{}", self.agent.tunnel_port))
-            {
+            let same_agent = p.tunnel.parse::<SocketAddr>().is_ok_and(|addr| {
+                addr.port() == self.agent.tunnel_port
+                    && (addr.ip().to_string() == self.lan_ip
+                        || (self.agent.opts.local && addr.ip().is_loopback()))
+            });
+            let route = if same_agent {
                 Route::Local(main)
+            } else if let Transport::Host(pool) = &self.agent.transport {
+                let key = p
+                    .tunnel
+                    .strip_prefix("member:")
+                    .context("expected a group member")?;
+                Route::Friend {
+                    conn: pool.member_link(key)?,
+                    target: format!("{}/{r}", self.deployment),
+                }
             } else {
                 Route::Remote {
                     tunnel: p.tunnel.clone(),
@@ -630,17 +827,39 @@ impl RoleCtx {
                 .push((r.clone(), format!("127.0.0.1:{}", f.port)));
             forwarders.push(f);
         }
-        let args: Vec<String> = launch
+        let mut args: Vec<String> = launch
             .args
             .iter()
             .map(|a| vars.expand(a))
             .collect::<Result<_>>()?;
+        if !matches!(self.agent.transport, Transport::Lan(_)) {
+            let det = self.agent.recheck_reservation(launch).await?;
+            if matches!(self.agent.transport, Transport::Member(_)) && det.devices > 0 {
+                // A missing GPU must fail the load rather than silently
+                // exposing an unplanned CPU worker. Trust only local IDs.
+                let gpu = det
+                    .shared_device()
+                    .context("expected one visible accelerator")?;
+                args.extend(["--device".into(), gpu.id.clone()]);
+            }
+        }
         let env: Vec<(String, String)> = launch
             .env
             .iter()
             .map(|(k, v)| Ok((k.clone(), vars.expand(v)?)))
             .collect::<Result<_>>()?;
         let mut c = tokio::process::Command::new(&cmd[0]);
+        if !matches!(self.agent.transport, Transport::Lan(_)) {
+            for name in [
+                "TENDRIL_INVITE",
+                "TENDRIL_TOKEN",
+                "TENDRIL_RELAY_TOKEN_FILE",
+                "HF_TOKEN",
+                "HUGGING_FACE_HUB_TOKEN",
+            ] {
+                c.env_remove(name);
+            }
+        }
         c.args(&cmd[1..])
             .args(&args)
             .envs(env)
@@ -773,6 +992,55 @@ impl RoleCtx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuse_stale_capacity_or_a_replaced_accelerator_before_start() {
+        use tendril_core::Bytes;
+        let before = Detection {
+            ready: true,
+            version: Some("13733".into()),
+            devices: 1,
+            metal_device: Some(tendril_engines::AcceleratorDevice {
+                id: "MTL0".into(),
+                model: "Apple M5".into(),
+                total: 12000,
+                free: 8000,
+            }),
+            ..Default::default()
+        };
+        let mut now = before.clone();
+        now.metal_device.as_mut().unwrap().free = 7000;
+        assert!(check_available(&before, &now, 7000, Bytes(7000)).is_ok());
+        assert!(check_available(&before, &now, 7000, Bytes(6999)).is_err());
+        now.metal_device.as_mut().unwrap().id = "MTL1".into();
+        assert!(check_available(&before, &now, 6000, Bytes(7000)).is_err());
+        now.metal_device = None;
+        now.devices = 0;
+        assert!(check_available(&before, &now, 6000, Bytes(7000)).is_err());
+        now.ready = false;
+        assert!(check_available(&now, &now, 6000, Bytes(7000)).is_err());
+    }
+
+    #[test]
+    fn invited_worker_rejects_modified_commands_and_oversized_or_duplicate_requests() {
+        let mut role = tendril_engines::engines::llamacpp::rpc_role("rpc-1", "member", (0, 3));
+        role.launch.extra["reserve_bytes"] = 500.into();
+        assert!(check_worker("d1", &role, &[], 500, false).is_ok());
+        assert!(check_worker("d1", &role, &[], 499, false).is_err());
+        assert!(check_worker("d1", &role, &[], 500, true).is_err());
+        assert!(check_worker("d1/../", &role, &[], 500, false).is_err());
+        let mut altered = role.clone();
+        altered.launch.lan = true;
+        assert!(check_worker("d1", &altered, &[], 500, false).is_err());
+        altered = role.clone();
+        altered
+            .launch
+            .env
+            .push(("LD_PRELOAD".into(), "other.so".into()));
+        assert!(check_worker("d1", &altered, &[], 500, false).is_err());
+        role.launch.args[1] = "0.0.0.0".into();
+        assert!(check_worker("d1", &role, &[], 500, false).is_err());
+    }
 
     #[test]
     fn placeholders() {

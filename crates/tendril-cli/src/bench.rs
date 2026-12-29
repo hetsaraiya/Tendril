@@ -46,6 +46,87 @@ pub struct BenchArgs {
     /// Also run a multi-turn conversation of this many turns (shows prefix caching).
     #[arg(long, default_value_t = 0)]
     pub turns: usize,
+    /// With --turns, rotate equally busy llama.cpp replicas while keeping prompt caching on.
+    #[arg(long)]
+    pub rotate_replicas: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Routing<'a> {
+    Default,
+    Rotating,
+    Keyed(&'a str),
+}
+
+impl<'a> Routing<'a> {
+    fn conversation(key: Option<&'a str>, rotate: bool) -> Result<Self> {
+        match (key, rotate) {
+            (Some(_), true) => Ok(Self::Rotating),
+            (Some(key), false) => Ok(Self::Keyed(key)),
+            (None, false) => Ok(Self::Default),
+            (None, true) => bail!("--rotate-replicas needs multiple llama.cpp replicas"),
+        }
+    }
+
+    fn apply(self, body: &mut Value) {
+        if !matches!(self, Self::Default) {
+            body["cache_prompt"] = json!(true);
+        }
+        if let Self::Keyed(key) = self {
+            body["prompt_cache_key"] = json!(key);
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Rotating => "rotating",
+            Self::Keyed(_) => "keyed",
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Turn {
+    pub turn: usize,
+    pub routing: &'static str,
+    pub prompt_tokens: usize,
+    pub cached_tokens: usize,
+    pub completion_tokens: usize,
+    pub ttft_ms: f64,
+    pub total_ms: f64,
+}
+
+// Some servers send timings and OpenAI usage in separate SSE events.
+// Retain the most recent counts and prefer an explicit cached_tokens, even zero.
+#[derive(Default)]
+struct Usage {
+    prompt: usize,
+    completion: usize,
+    cached: Option<usize>,
+    cache_n: usize,
+}
+
+impl Usage {
+    fn record(&mut self, event: &Value) {
+        let usage = &event["usage"];
+        if let Some(n) = usage["prompt_tokens"].as_u64() {
+            self.prompt = n as usize;
+        }
+        if let Some(n) = usage["completion_tokens"].as_u64() {
+            self.completion = n as usize;
+        }
+        if let Some(n) = usage["prompt_tokens_details"]["cached_tokens"].as_u64() {
+            self.cached = Some(n as usize);
+        }
+        if let Some(n) = event["timings"]["cache_n"].as_u64() {
+            self.cache_n = n as usize;
+        }
+    }
+
+    fn cached_tokens(&self) -> usize {
+        self.cached.unwrap_or(self.cache_n)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -137,11 +218,13 @@ async fn one(
     prompt: String,
     max: usize,
     seed: u64,
+    routing: Routing<'_>,
 ) -> Result<Sample> {
-    let body = json!({
+    let mut body = json!({
         "model": model, "prompt": prompt, "max_tokens": max, "stream": true, "temperature": 0.7,
         "seed": seed, "ignore_eos": true, "stream_options": {"include_usage": true},
     });
+    routing.apply(&mut body);
     let t0 = Instant::now();
     let resp = client
         .post(format!("{url}/v1/completions"))
@@ -156,71 +239,62 @@ async fn one(
         );
     }
     let mut stream = resp.bytes_stream();
-    let mut buf = String::new();
+    let mut buf = Vec::new();
     let mut first: Option<f64> = None;
     let mut last = 0.0;
     let mut itl = Vec::new();
-    let mut usage = (0usize, 0usize);
-    let mut cached = 0usize;
+    let mut usage = Usage::default();
     let mut text = String::new();
     while let Some(chunk) = stream.next().await {
-        buf.push_str(&String::from_utf8_lossy(&chunk?));
-        while let Some(i) = buf.find("\n\n") {
-            let ev: String = buf.drain(..i + 2).collect();
-            for line in ev.lines() {
-                let Some(data) = line.strip_prefix("data: ") else {
-                    continue;
-                };
-                if data == "[DONE]" {
-                    continue;
-                }
-                let v: Value = serde_json::from_str(data)?;
-                if let Some(e) = v.get("error") {
-                    bail!("{}", e["message"].as_str().unwrap_or("error"));
-                }
-                let now = t0.elapsed().as_secs_f64() * 1000.0;
-                if let Some(t) = v["choices"][0]["text"].as_str() {
-                    text.push_str(t);
-                }
-                if v["choices"][0]["text"]
-                    .as_str()
-                    .is_some_and(|t| !t.is_empty())
-                {
-                    match first {
-                        None => first = Some(now),
-                        Some(_) => itl.push(now - last),
-                    }
-                    last = now;
-                }
-                if let Some(u) = v.get("usage") {
-                    usage = (
-                        u["prompt_tokens"].as_u64().unwrap_or(0) as usize,
-                        u["completion_tokens"].as_u64().unwrap_or(0) as usize,
-                    );
-                    cached = u["prompt_tokens_details"]["cached_tokens"]
-                        .as_u64()
-                        .unwrap_or(0) as usize;
-                }
+        // A network chunk can end in the middle of a UTF-8 character.
+        buf.extend_from_slice(&chunk?);
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let bytes: Vec<_> = buf.drain(..=i).collect();
+            let line = std::str::from_utf8(&bytes)?;
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                continue;
+            };
+            if data.is_empty() || data == "[DONE]" {
+                continue;
             }
+            let v: Value = serde_json::from_str(data)?;
+            if let Some(e) = v.get("error") {
+                bail!("{}", e["message"].as_str().unwrap_or("error"));
+            }
+            let now = t0.elapsed().as_secs_f64() * 1000.0;
+            if let Some(t) = v["choices"][0]["text"].as_str() {
+                text.push_str(t);
+            }
+            if v["choices"][0]["text"]
+                .as_str()
+                .is_some_and(|t| !t.is_empty())
+            {
+                match first {
+                    None => first = Some(now),
+                    Some(_) => itl.push(now - last),
+                }
+                last = now;
+            }
+            usage.record(&v);
         }
     }
     let total = t0.elapsed().as_secs_f64() * 1000.0;
     let ttft = first.unwrap_or(total);
     let decode_ms = last - ttft;
-    let decode_tps = if usage.1 > 1 && decode_ms > 0.0 {
-        (usage.1 - 1) as f64 / (decode_ms / 1000.0)
+    let decode_tps = if usage.completion > 1 && decode_ms > 0.0 {
+        (usage.completion - 1) as f64 / (decode_ms / 1000.0)
     } else {
         0.0
     };
     // Chunks can merge several tokens; spread their gap evenly.
     let chunks = itl.len().max(1);
-    let per = usage.1.saturating_sub(1).max(chunks) as f64 / chunks as f64;
+    let per = usage.completion.saturating_sub(1).max(chunks) as f64 / chunks as f64;
     let itl: Vec<f64> = itl.iter().map(|g| g / per).collect();
     Ok(Sample {
-        prompt_tokens: usage.0,
-        cached_tokens: cached,
+        prompt_tokens: usage.prompt,
+        cached_tokens: usage.cached_tokens(),
         text,
-        completion_tokens: usage.1,
+        completion_tokens: usage.completion,
         ttft_ms: ttft,
         itl_ms: itl,
         total_ms: total,
@@ -239,6 +313,9 @@ pub fn run(a: BenchArgs) -> Result<()> {
 }
 
 async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
+    if a.rotate_replicas && a.turns == 0 {
+        bail!("--rotate-replicas needs --turns greater than zero");
+    }
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .build()?;
@@ -268,6 +345,8 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
         bail!("{} is not ready ({})", dep["name"], dep["status"]);
     }
     let model = dep["name"].as_str().unwrap_or("?").to_string();
+    let key = crate::client::chat_cache_key(&status, &model);
+    let routing = Routing::conversation(key.as_deref(), a.rotate_replicas)?;
     let p = &dep["plan"];
     let label = format!(
         "{} on {}",
@@ -278,7 +357,7 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
                 .iter()
                 .filter_map(|s| s["machine"].as_str())
                 .collect::<Vec<_>>()
-                .join(" → "))
+                .join(if key.is_some() { " + " } else { " → " }))
             .unwrap_or_default()
     );
     let plan =
@@ -286,9 +365,17 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
     if !a.json {
         println!();
         println!("{} {}", bold("Tendril bench ·"), bold(cyan(&model)));
+        let predicted = match (plan["tokens_per_sec"].as_f64(), plan["ttft_ms"].as_f64()) {
+            (Some(speed), Some(first)) => format!(
+                "{speed:.1} tok/s per conversation · first token ~{}",
+                fmt_ms(first)
+            ),
+            (Some(speed), None) => format!("{speed:.1} tok/s per conversation"),
+            _ => "Unavailable for this layout".to_string(),
+        };
         ui::kv(&[
             ("Plan", plan["label"].as_str().unwrap_or("?").to_string()),
-            ("Predicted", format!("{:.1} tok/s per conversation · first token ~{}", plan["tokens_per_sec"].as_f64().unwrap_or(0.0), fmt_ms(plan["ttft_ms"].as_f64().unwrap_or(0.0)))),
+            ("Predicted", predicted),
             ("Protocol", format!("prompts {:?} tokens × concurrency {:?} × {} runs · {} output tokens each (EOS ignored)", a.prompt_tokens, a.concurrency, a.runs, a.output_tokens)),
         ]);
         println!();
@@ -296,9 +383,17 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
     }
     // Roughly 0.75 words per token for English text.
     let wpt = 0.75;
-    one(&client, url, &model, make_prompt(32, 999, wpt), 8, 1)
-        .await
-        .context("warm-up request failed")?;
+    one(
+        &client,
+        url,
+        &model,
+        make_prompt(32, 999, wpt),
+        8,
+        1,
+        Routing::Default,
+    )
+    .await
+    .context("warm-up request failed")?;
     if !a.json {
         println!("{}", ok_mark());
     }
@@ -322,6 +417,7 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
                             make_prompt(p, salt, wpt),
                             a.output_tokens,
                             salt as u64,
+                            Routing::Default,
                         )
                     })
                     .collect();
@@ -385,7 +481,10 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
     let mut conversation = Vec::new();
     if a.turns > 0 {
         if !a.json {
-            heading("Multi-turn conversation");
+            heading(&format!(
+                "Multi-turn conversation · {} routing",
+                routing.label()
+            ));
         }
         let mut history = make_prompt(a.prompt_tokens.first().copied().unwrap_or(256), 4242, wpt);
         for turn in 1..=a.turns {
@@ -396,22 +495,32 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
                 history.clone(),
                 a.output_tokens,
                 7 + turn as u64,
+                routing,
             )
             .await?;
             if !a.json {
                 println!(
-                    "  {} turn {turn}: prompt {:>5} tok · {:>5} reused from cache · first token {}",
+                    "  {} turn {turn} · prompt {:>5} tok · {:>5} reused from cache · first token {} · total {}",
                     ok_mark(),
                     s.prompt_tokens,
                     s.cached_tokens,
-                    fmt_ms(s.ttft_ms)
+                    fmt_ms(s.ttft_ms),
+                    fmt_ms(s.total_ms)
                 );
             }
             history.push_str(&s.text);
             history.push_str(&format!(
                 "\nUser: tell me more about part {turn}.\nAssistant:"
             ));
-            conversation.push(json!({"turn": turn, "prompt_tokens": s.prompt_tokens, "cached_tokens": s.cached_tokens, "ttft_ms": s.ttft_ms}));
+            conversation.push(Turn {
+                turn,
+                routing: routing.label(),
+                prompt_tokens: s.prompt_tokens,
+                cached_tokens: s.cached_tokens,
+                completion_tokens: s.completion_tokens,
+                ttft_ms: s.ttft_ms,
+                total_ms: s.total_ms,
+            });
         }
     }
     let tel = Value::Null;
@@ -509,7 +618,14 @@ async fn bench(a: &BenchArgs, url: &str) -> Result<()> {
         });
         std::fs::write(
             &path,
-            crate::bench_report::html(&model, &plan, &rows, &tel, &all_samples_itl(&all_samples)),
+            crate::bench_report::html(
+                &model,
+                &plan,
+                &rows,
+                &tel,
+                &all_samples_itl(&all_samples),
+                &conversation,
+            ),
         )?;
         println!();
         println!("{} Report: {}", ok_mark(), bold(path.display()));
@@ -523,4 +639,79 @@ fn all_samples_itl(s: &[Sample]) -> Vec<f64> {
 
 fn chrono_stamp() -> String {
     tendril_cluster::machine::clock().replace(':', "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversation_control_changes_only_the_replica_hint() {
+        let mut independent = json!({"model": "m"});
+        Routing::conversation(None, false)
+            .unwrap()
+            .apply(&mut independent);
+        assert_eq!(independent, json!({"model": "m"}));
+        assert!(Routing::conversation(None, true).is_err());
+
+        let mut rotating = independent.clone();
+        Routing::conversation(Some("hint"), true)
+            .unwrap()
+            .apply(&mut rotating);
+        assert_eq!(rotating, json!({"model": "m", "cache_prompt": true}));
+        let keyed = Routing::conversation(Some("hint"), false).unwrap();
+        for _ in 0..2 {
+            let mut body = independent.clone();
+            keyed.apply(&mut body);
+            assert_eq!(
+                body.as_object_mut().unwrap().remove("prompt_cache_key"),
+                Some(json!("hint"))
+            );
+            assert_eq!(body, rotating);
+        }
+    }
+
+    #[test]
+    fn streamed_cache_counters_can_arrive_separately() {
+        let mut usage = Usage::default();
+        usage.record(&json!({"timings":{"cache_n":42}}));
+        usage.record(&json!({"usage":{"prompt_tokens":64, "completion_tokens":8}}));
+        usage.record(&json!({"usage":null}));
+        assert_eq!(
+            (usage.prompt, usage.completion, usage.cached_tokens()),
+            (64, 8, 42)
+        );
+        usage.record(&json!({"usage":{"prompt_tokens_details":{"cached_tokens":0}}}));
+        usage.record(&json!({"timings":{"cache_n":5}}));
+        assert_eq!(
+            (usage.prompt, usage.completion, usage.cached_tokens()),
+            (64, 8, 0)
+        );
+    }
+
+    #[test]
+    fn reports_show_turns_without_keys_or_missing_predictions() {
+        let route = Routing::Keyed("private-hint");
+        let turns = [Turn {
+            turn: 1,
+            routing: route.label(),
+            prompt_tokens: 150,
+            cached_tokens: 93,
+            completion_tokens: 6,
+            ttft_ms: 7.0,
+            total_ms: 23.0,
+        }];
+        let plan = json!({"label":"GPU <1> + GPU <2>", "tokens_per_sec":null});
+        let html = crate::bench_report::html("chat", &plan, &[], &Value::Null, &[], &turns);
+        assert!(html.contains("keyed routing"));
+        assert!(html.contains("<td>93</td>"));
+        assert!(html.contains("GPU &lt;1&gt;"));
+        assert!(!html.contains("predicted 0.0"));
+        assert!(!html.contains("private-hint"));
+        assert!(!json!(turns).to_string().contains("private-hint"));
+        let plan = json!({"tokens_per_sec": 15.5});
+        let html = crate::bench_report::html("chat", &plan, &[], &Value::Null, &[], &[]);
+        assert!(!html.contains("Multi-turn"));
+        assert!(html.contains("predicted 15.5"));
+    }
 }

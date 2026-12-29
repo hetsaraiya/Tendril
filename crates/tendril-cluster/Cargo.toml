@@ -4,6 +4,16 @@ description = "Tendril cluster: encrypted transport and tunnels, agents running 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+relay = ["dep:iroh-relay"]
+
+[[bin]]
+name = "tendril-relay"
+path = "src/bin/relay.rs"
+required-features = ["relay"]
 
 [dependencies]
 tendril-core.workspace = true
@@ -12,6 +22,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true
+tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 snow = "0.10"
 postcard = { version = "1", features = ["use-std"] }
@@ -19,6 +30,9 @@ sha2 = "0.10"
 rand = "0.9"
 tracing = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart"] }
+iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+iroh-relay = { version = "1.7", optional = true, default-features = false, features = ["server", "tls-ring"] }
+base64 = "0.22"
 futures = "0.3"
 async-stream = "0.3"
 socket2 = { version = "0.5", features = ["all"] }
@@ -29,6 +43,5 @@ reqwest = { workspace = true, features = ["stream", "multipart"] }
 libc = "0.2"
 
 [dev-dependencies]
-tempfile = "3"
 libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "blocking"] }

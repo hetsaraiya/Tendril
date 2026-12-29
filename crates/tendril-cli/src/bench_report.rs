@@ -1,6 +1,6 @@
 //! Self-contained HTML report for `tendril bench` (inline SVG, no assets).
 
-use crate::bench::Row;
+use crate::bench::{Row, Turn};
 use serde_json::Value;
 
 fn esc(s: &str) -> String {
@@ -209,7 +209,40 @@ fn breakdown(tel: &Value) -> String {
     )
 }
 
-pub fn html(model: &str, plan: &Value, rows: &[Row], tel: &Value, itl: &[f64]) -> String {
+fn conversation_table(turns: &[Turn]) -> String {
+    let Some(first) = turns.first() else {
+        return String::new();
+    };
+    let rows: String = turns
+        .iter()
+        .map(|t| {
+            format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                t.turn,
+                t.prompt_tokens,
+                t.cached_tokens,
+                t.completion_tokens,
+                ms(t.ttft_ms),
+                ms(t.total_ms)
+            )
+        })
+        .collect();
+    format!(
+        r#"<section class="wide"><h2>Multi-turn conversation · {} routing</h2>
+<table><thead><tr><th>Turn</th><th>Prompt tok</th><th>Cached tok</th><th>Output tok</th><th>First token</th><th>Total</th></tr></thead>
+<tbody>{rows}</tbody></table></section>"#,
+        esc(first.routing)
+    )
+}
+
+pub fn html(
+    model: &str,
+    plan: &Value,
+    rows: &[Row],
+    tel: &Value,
+    itl: &[f64],
+    turns: &[Turn],
+) -> String {
     let rows_json: Vec<Value> = rows
         .iter()
         .map(|r| serde_json::to_value(r).unwrap())
@@ -302,17 +335,22 @@ table{{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric
 .legend{{font-size:12px;color:var(--muted);margin-bottom:6px}} .sw{{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 4px 0 10px;vertical-align:-1px}}
 </style></head><body><main>
 <h1>Tendril bench · {model}</h1>
-<div class="sub">{plan_label} · predicted {pred_tps:.1} tok/s per conversation · generated {now}</div>
+<div class="sub">{plan_label}{prediction} · generated {now}</div>
 <div class="grid">
 {tput}
 {ttft}
 {breakdown}
 {hist}
+{conversation}
 <section class="wide"><h2>All results</h2><table><thead><tr><th>Prompt tok</th><th>Concurrency</th><th>Requests</th><th>First token p50 / p95</th><th>Inter-token p50 / p95 / p99</th><th>Tok/s each</th><th>Tok/s total</th><th>Errors</th></tr></thead><tbody>{table}</tbody></table></section>
 </div></main></body></html>"#,
         model = esc(model),
         plan_label = esc(plan["label"].as_str().unwrap_or("")),
-        pred_tps = plan["tokens_per_sec"].as_f64().unwrap_or(0.0),
+        prediction = plan["tokens_per_sec"]
+            .as_f64()
+            .map(|v| format!(" · predicted {v:.1} tok/s per conversation"))
+            .unwrap_or_default(),
+        conversation = conversation_table(turns),
         now = tendril_cluster::machine::clock(),
         tput = line_chart(
             "Total throughput vs concurrency",

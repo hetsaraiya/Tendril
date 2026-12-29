@@ -49,17 +49,26 @@ pub struct LoadArgs {
     #[arg(long, default_value = "http://127.0.0.1:8080", env = "TENDRIL_URL")]
     pub url: String,
     /// Cluster token (default: the one `tendril serve` saved on this machine).
-    #[arg(long, env = "TENDRIL_TOKEN")]
+    #[arg(long, env = "TENDRIL_TOKEN", hide_env_values = true)]
     pub token: Option<String>,
     /// Quantization (engine-specific, e.g. Q4_K_M for llama.cpp).
     #[arg(long, short = 'q')]
     pub quantize: Option<String>,
+    /// Skip the GGUF's optional vision projector to save memory.
+    #[arg(long)]
+    pub text_only: bool,
     /// Tokens per conversation, e.g. 8k (default: the server's).
     #[arg(long, short = 'c')]
     pub context: Option<String>,
     /// Conversations at once (default: the server's).
     #[arg(long)]
     pub concurrency: Option<usize>,
+    /// Independent llama.cpp CUDA servers. Split the requested concurrency evenly.
+    #[arg(long)]
+    pub replicas: Option<usize>,
+    /// Split a llama.cpp model across two machines after this many transformer blocks.
+    #[arg(long, conflicts_with = "replicas")]
+    pub split_at: Option<u64>,
     /// Only use these machines (names, comma-separated).
     #[arg(long, value_delimiter = ',')]
     pub machines: Option<Vec<String>>,
@@ -103,6 +112,70 @@ fn ask(q: &str) -> Result<bool> {
     Ok(!(l == "n" || l == "no"))
 }
 
+// An older server can ignore unknown request fields. Check the actual preview
+// even in non-interactive mode before asking the server to allocate anything.
+fn check_layout(p: &Value, split_at: Option<u64>, replicas: Option<usize>) -> Result<()> {
+    let stages = p["stages"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if let Some(n) = split_at {
+        if stages.len() != 2
+            || stages[0]["key"] == stages[1]["key"]
+            || stages[0]["layers"] != json!([0, n])
+            || stages[1]["layers"] != json!([n, p["layers"]])
+        {
+            bail!("The server did not plan the requested split. Check its version before loading.");
+        }
+    }
+    if let Some(n) = replicas {
+        if n == 0
+            || stages.iter().any(|s| s["device"].as_str().is_none())
+            || stages.iter().filter(|s| s["serves_api"] == true).count() != n
+            || (n > 1
+                && stages
+                    .iter()
+                    .any(|s| s["layers"] != json!([0, p["layers"]])))
+        {
+            bail!("The server did not plan the requested CUDA replicas. Check its version before loading.");
+        }
+    }
+    Ok(())
+}
+
+#[derive(Args, Debug)]
+pub struct UnloadArgs {
+    /// Name from tendril status. Omit when there is just one shared model.
+    pub model: Option<String>,
+    #[arg(long, default_value = "http://127.0.0.1:8080", env = "TENDRIL_URL")]
+    pub url: String,
+    #[arg(long, env = "TENDRIL_TOKEN", hide_env_values = true)]
+    pub token: Option<String>,
+}
+
+pub fn unload(a: UnloadArgs) -> Result<()> {
+    let name = match a.model {
+        Some(model) => model,
+        None => {
+            let status = fetch_status(&a.url)?;
+            let Some([dep]) = status["deployments"].as_array().map(Vec::as_slice) else {
+                bail!("specify one model from tendril status");
+            };
+            dep["id"].as_str().context("missing model id")?.to_string()
+        }
+    };
+    let token = match a.token {
+        Some(t) => t,
+        None => tendril_cluster::token::load_or_create()?,
+    };
+    let response = control(&a.url, &token, "/api/models/unload", &json!({"model":name}))?;
+    println!(
+        "Unloaded {}",
+        response["unloaded"].as_str().unwrap_or(&name)
+    );
+    Ok(())
+}
+
 /// `tendril load`: plan a model with an engine, show what each machine
 /// gets and what it needs, and load it once confirmed.
 pub fn load(a: LoadArgs) -> Result<()> {
@@ -115,6 +188,9 @@ pub fn load(a: LoadArgs) -> Result<()> {
     if let Some(q) = &a.quantize {
         req["quantize"] = json!(q);
     }
+    if a.text_only {
+        req["text_only"] = json!(true);
+    }
     if let Some(c) = &a.context {
         let n = tendril_core::units::parse_tokens(c)
             .with_context(|| format!("cannot parse --context '{c}'"))?;
@@ -122,6 +198,12 @@ pub fn load(a: LoadArgs) -> Result<()> {
     }
     if let Some(n) = a.concurrency {
         req["concurrency"] = json!(n);
+    }
+    if let Some(n) = a.replicas {
+        req["replicas"] = json!(n);
+    }
+    if let Some(n) = a.split_at {
+        req["split_at"] = json!(n);
     }
     if let Some(m) = &a.machines {
         req["machines"] = json!(m);
@@ -146,6 +228,7 @@ pub fn load(a: LoadArgs) -> Result<()> {
                     .unwrap_or("it can't run on these machines")
             );
         }
+        check_layout(&p, a.split_at, a.replicas)?;
         if p["needs_trusted_network"] == json!(true) && req["trusted_network"] != json!(true) {
             println!();
             println!(
@@ -323,8 +406,27 @@ fn chat_models(st: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+fn fresh_chat_key() -> String {
+    format!("chat-{}", tendril_cluster::token::generate())
+}
+
+/// Only enable the hint for independent llama.cpp servers. A split
+/// model can have many worker processes but just one API endpoint.
+pub(super) fn chat_cache_key(st: &Value, model: &str) -> Option<String> {
+    let dep = st["deployments"]
+        .as_array()?
+        .iter()
+        .find(|d| d["name"] == model && d["engine"] == "llama.cpp")?;
+    let replicas = dep["roles"]
+        .as_array()?
+        .iter()
+        .filter(|role| role["serves_api"] == true && role["state"] == "ready")
+        .count();
+    (replicas > 1).then(fresh_chat_key)
+}
+
 pub fn chat(mut a: ChatArgs) -> Result<()> {
-    let st = fetch_status(&a.url)?;
+    let mut st = fetch_status(&a.url)?;
     let models = chat_models(&st);
     let model = match &a.model {
         Some(m) => m.clone(),
@@ -350,7 +452,8 @@ pub fn chat(mut a: ChatArgs) -> Result<()> {
         );
         loop {
             std::thread::sleep(Duration::from_secs(2));
-            let s = state(&fetch_status(&a.url)?);
+            st = fetch_status(&a.url)?;
+            let s = state(&st);
             if s == "ready" {
                 break;
             }
@@ -371,9 +474,10 @@ pub fn chat(mut a: ChatArgs) -> Result<()> {
     }
     if let Some(p) = &a.prompt {
         history.push(json!({"role": "user", "content": p}));
-        send(&a, &history, true)?;
+        send(&a, &history, true, None)?;
         return Ok(());
     }
+    let mut cache_key = chat_cache_key(&st, &model);
     let others: Vec<String> = models
         .iter()
         .map(|(n, _)| n.clone())
@@ -407,6 +511,9 @@ pub fn chat(mut a: ChatArgs) -> Result<()> {
             "/exit" | "/quit" => break,
             "/reset" => {
                 history.retain(|m| m["role"] == "system");
+                if cache_key.is_some() {
+                    cache_key = Some(fresh_chat_key());
+                }
                 println!("{}", dim("(conversation cleared)"));
                 continue;
             }
@@ -423,16 +530,15 @@ pub fn chat(mut a: ChatArgs) -> Result<()> {
             }
             l if l.starts_with("/model ") => {
                 let want = l["/model ".len()..].trim().to_string();
-                if chat_models(&fetch_status(&a.url)?)
-                    .iter()
-                    .any(|(n, _)| *n == want)
-                {
+                let current = fetch_status(&a.url)?;
+                if chat_models(&current).iter().any(|(n, _)| *n == want) {
                     println!(
                         "{}",
                         dim(format!(
                             "(now talking to {want}; the conversation carries over)"
                         ))
                     );
+                    cache_key = chat_cache_key(&current, &want);
                     a.model = Some(want);
                 } else {
                     println!("{} no chat model named {want}", bad_mark());
@@ -443,7 +549,7 @@ pub fn chat(mut a: ChatArgs) -> Result<()> {
         }
         history.push(json!({"role": "user", "content": line}));
         print!("{} ", bold(magenta("ai  ›")));
-        match send(&a, &history, false) {
+        match send(&a, &history, false, cache_key.as_deref()) {
             Ok(reply) => history.push(json!({"role": "assistant", "content": reply})),
             Err(e) => {
                 println!("\n{} {e:#}", bad_mark());
@@ -454,11 +560,15 @@ pub fn chat(mut a: ChatArgs) -> Result<()> {
     Ok(())
 }
 
-fn send(a: &ChatArgs, history: &[Value], plain: bool) -> Result<String> {
-    let body = json!({
+fn send(a: &ChatArgs, history: &[Value], plain: bool, cache_key: Option<&str>) -> Result<String> {
+    let mut body = json!({
         "model": a.model.as_deref().unwrap_or(""), "messages": history, "stream": true, "temperature": a.temperature,
         "max_tokens": a.max_tokens, "stream_options": {"include_usage": true},
     });
+    if let Some(key) = cache_key {
+        body["prompt_cache_key"] = json!(key);
+        body["cache_prompt"] = json!(true);
+    }
     let resp = client()?
         .post(format!(
             "{}/v1/chat/completions",
@@ -524,12 +634,33 @@ pub fn status(a: StatusArgs) -> Result<()> {
         bold("Tendril · cluster"),
         bold(cyan(st["cluster"].as_str().unwrap_or("")))
     );
+    let is_guest = st["member"].as_bool().unwrap_or(false);
+    if let Some(size) = st["participants"].as_u64() {
+        let machines = st["machines"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let offered = machines
+            .iter()
+            .map(|m| m["usable_memory"].as_u64().unwrap_or(0))
+            .sum();
+        println!(
+            "  {}/{size} participants · {} shared · {}",
+            machines.len(),
+            tendril_core::Bytes(offered),
+            if is_guest { "member" } else { "host" }
+        );
+    }
     heading("Models");
     let deps = st["deployments"].as_array().cloned().unwrap_or_default();
     if deps.is_empty() {
         println!(
             "  {}",
-            dim("none loaded — `tendril load <model> --engine <engine>` or the dashboard")
+            dim(if is_guest {
+                "Waiting for the host to load the shared model."
+            } else {
+                "none loaded — `tendril load <model> --engine <engine>` or the dashboard"
+            })
         );
     }
     for d in &deps {
@@ -555,6 +686,24 @@ pub fn status(a: StatusArgs) -> Result<()> {
                 s => s.to_string(),
             }
         );
+        if st["participants"].is_number() {
+            println!(
+                "      {} chat slots · {} tokens each",
+                d["plan"]["concurrency"], d["plan"]["context"]
+            );
+            if let Some(stages) = d["plan"]["stages"].as_array() {
+                for stage in stages {
+                    println!(
+                        "      {} · layers {}–{} · {} weights · {} reserved",
+                        stage["machine"].as_str().unwrap_or("?"),
+                        stage["layers"][0],
+                        stage["layers"][1].as_u64().unwrap_or(0).saturating_sub(1),
+                        tendril_core::Bytes(stage["weight_bytes"].as_u64().unwrap_or(0)),
+                        tendril_core::Bytes(stage["memory_needed"].as_u64().unwrap_or(0))
+                    );
+                }
+            }
+        }
         for r in d["roles"].as_array().cloned().unwrap_or_default() {
             let (done, total) = (
                 r["done"].as_u64().unwrap_or(0),
@@ -614,23 +763,77 @@ pub fn status(a: StatusArgs) -> Result<()> {
                 tendril_core::Bytes(m["free_memory"].as_u64().unwrap_or(0)),
                 tendril_core::Bytes(m["usable_memory"].as_u64().unwrap_or(0))
             ),
-            if engines.is_empty() {
+            if is_guest {
+                "llama.cpp".into()
+            } else if engines.is_empty() {
                 yellow("none")
             } else {
                 engines.join(", ")
             },
-            m["rtt_ms"]
-                .as_f64()
-                .map(tendril_core::units::fmt_ms)
-                .unwrap_or_else(|| dim("–")),
+            format!(
+                "{}{}",
+                m["connection"]
+                    .as_str()
+                    .map(|kind| format!("{kind} "))
+                    .unwrap_or_default(),
+                m["rtt_ms"]
+                    .as_f64()
+                    .map(tendril_core::units::fmt_ms)
+                    .unwrap_or_else(|| dim("–"))
+            ),
         ]);
     }
     t.print();
     println!();
-    println!(
-        "  {} {}",
-        dim("Add a machine:"),
-        cyan(st["join"].as_str().unwrap_or(""))
-    );
+    if let Some(command) = st["join"].as_str().filter(|s| !s.is_empty()) {
+        println!("  {} {}", dim("Add a machine"), cyan(command));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn do_not_confirm_a_server_preview_that_ignored_the_layout() {
+        let mut plan = json!({"layers":24, "stages":[
+            {"key":"a", "layers":[0,19], "serves_api": true},
+            {"key":"b", "layers":[19,24], "serves_api": false}
+        ]});
+        assert!(check_layout(&plan, Some(19), None).is_ok());
+        assert!(check_layout(&plan, Some(20), None).is_err());
+        assert!(check_layout(&plan, None, Some(1)).is_err());
+        plan["stages"][1]["key"] = json!("a");
+        assert!(check_layout(&plan, Some(19), None).is_err());
+        plan["stages"][0]["device"] = json!("CUDA0");
+        plan["stages"][1]["device"] = json!("CUDA1");
+        assert!(check_layout(&plan, None, Some(1)).is_ok());
+        assert!(check_layout(&plan, None, Some(2)).is_err());
+        plan["stages"][1]["serves_api"] = json!(true);
+        assert!(check_layout(&plan, None, Some(2)).is_err());
+        plan["stages"][0]["layers"] = json!([0, 24]);
+        plan["stages"][1]["layers"] = json!([0, 24]);
+        assert!(check_layout(&plan, None, Some(2)).is_ok());
+    }
+
+    #[test]
+    fn only_llama_replicas_get_a_fresh_chat_key() {
+        let api = json!({"serves_api": true, "state": "ready"});
+        let worker = json!({"serves_api": false, "state": "ready"});
+        let st = json!({"deployments": [
+            {"name": "split", "engine": "llama.cpp", "roles": [api, worker]},
+            {"name": "lost", "engine": "llama.cpp", "roles": [api, {"serves_api": true, "state": "failed"}]},
+            {"name": "exited", "engine": "llama.cpp", "roles": [api, {"serves_api": true, "state": "exited"}]},
+            {"name": "starting", "engine": "llama.cpp", "roles": [api, {"serves_api": true, "state": "loading"}]},
+            {"name": "other", "engine": "vllm", "roles": [api, api]},
+            {"name": "replicated", "engine": "llama.cpp", "roles": [api, api]}
+        ]});
+        for model in ["missing", "split", "lost", "exited", "starting", "other"] {
+            assert!(chat_cache_key(&st, model).is_none());
+        }
+        let key = chat_cache_key(&st, "replicated").unwrap();
+        assert!((1..=256).contains(&key.len()));
+        assert_ne!(key, chat_cache_key(&st, "replicated").unwrap());
+    }
 }

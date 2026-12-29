@@ -143,6 +143,18 @@ pub struct EngineInfo {
     pub requirements: Vec<Requirement>,
 }
 
+/// Device IDs follow the engine's own visibility and ordering. OS device
+/// ordinals can differ, e.g. after setting CUDA_VISIBLE_DEVICES.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AcceleratorDevice {
+    pub id: String,
+    pub model: String,
+    pub total: u64,
+    pub free: u64,
+}
+
+pub type CudaDevice = AcceleratorDevice;
+
 /// What a machine found when it looked for an engine.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Detection {
@@ -154,6 +166,14 @@ pub struct Detection {
     pub accelerators: Vec<String>,
     /// Accelerator devices the engine can use here (0 = CPU only).
     pub devices: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuda_devices: Vec<CudaDevice>,
+    /// Metal's recommended working set is part of the machine's RAM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metal_device: Option<AcceleratorDevice>,
+    /// Aggregate user limit across this host's cards, if configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuda_budget: Option<u64>,
     /// What this machine can do with it ("serve" = run a model or the head
     /// of a split, "split-worker" = hold layers of a split model).
     pub roles: Vec<String>,
@@ -161,10 +181,28 @@ pub struct Detection {
     pub notes: Vec<String>,
 }
 
+impl Detection {
+    /// One accelerator in a friends-mode process. IDs come from the local
+    /// engine's listing, respecting its own device numbering.
+    pub fn shared_device(&self) -> Option<&AcceleratorDevice> {
+        match (
+            self.devices,
+            self.cuda_devices.as_slice(),
+            &self.metal_device,
+        ) {
+            (1, [gpu], None) | (1, [], Some(gpu)) => Some(gpu),
+            _ => None,
+        }
+    }
+}
+
 /// What a user asked to load.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModelRequest {
     pub model: String,
+    /// Leave the GGUF's optional vision projector out of the deployment.
+    #[serde(default)]
+    pub text_only: bool,
     /// Weight format / quantization preference (engine-specific meaning).
     #[serde(default)]
     pub quantize: Option<String>,

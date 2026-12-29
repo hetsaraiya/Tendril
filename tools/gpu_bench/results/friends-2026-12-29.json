@@ -1,0 +1,228 @@
+{
+  "control": [
+    {
+      "answer": "The capital of France is Paris.",
+      "correct": true,
+      "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+      "first_s": 46.4805,
+      "question": 0,
+      "sent": 1798521818.8996,
+      "tokens": 8,
+      "wall_s": 46.5142
+    },
+    {
+      "answer": "The capital of Japan is Tokyo.",
+      "correct": true,
+      "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+      "first_s": 0.0175,
+      "question": 1,
+      "sent": 1798521865.4138,
+      "tokens": 8,
+      "wall_s": 0.0494
+    },
+    {
+      "answer": "The capital of Italy is Rome.",
+      "correct": true,
+      "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+      "first_s": 0.0169,
+      "question": 2,
+      "sent": 1798521865.4633,
+      "tokens": 8,
+      "wall_s": 0.0462
+    }
+  ],
+  "elapsed_s": 193.595,
+  "layout": {
+    "buffers": [
+      "0.01.618.420 I load_tensors: offloaded 31/31 layers to GPU",
+      "0.01.618.434 I load_tensors:        CUDA0 model buffer size =    30.91 MiB",
+      "0.01.618.435 I load_tensors: RPC0[127.0.0.1:54120] model buffer size =    34.61 MiB",
+      "0.01.618.436 I load_tensors: RPC0[127.0.0.1:57377] model buffer size =    33.41 MiB",
+      "0.03.807.337 I llama_kv_cache:      CUDA0 KV buffer size =     1.12 MiB",
+      "0.03.816.825 I llama_kv_cache: RPC0[127.0.0.1:54120] KV buffer size =    16.88 MiB",
+      "0.04.321.735 I llama_kv_cache: RPC0[127.0.0.1:57377] KV buffer size =    15.75 MiB",
+      "0.05.203.752 I sched_reserve: RPC0[127.0.0.1:57377] compute buffer size =     4.01 MiB",
+      "0.05.203.766 I sched_reserve: RPC0[127.0.0.1:54120] compute buffer size =     4.01 MiB",
+      "0.05.203.768 I sched_reserve:      CUDA0 compute buffer size =     2.41 MiB"
+    ],
+    "context": 512,
+    "load_s": 64.323,
+    "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+    "model_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+    "slots": 3,
+    "stages": [
+      {
+        "backend": "CUDA",
+        "layers": [
+          0,
+          14
+        ],
+        "machine": "east",
+        "memory_free": 17179869184,
+        "memory_needed": 841777830,
+        "weight_bytes": 35004672
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          14,
+          29
+        ],
+        "machine": "west",
+        "memory_free": 17179869184,
+        "memory_needed": 844327667,
+        "weight_bytes": 36253440
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          29,
+          30
+        ],
+        "machine": "host",
+        "memory_free": 8589934592,
+        "memory_needed": 868952972,
+        "weight_bytes": 62491392
+      }
+    ],
+    "weights": 103668480
+  },
+  "matches_control": true,
+  "nodes": [
+    {
+      "answers": [
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 30.9107,
+          "question": 0,
+          "sent": 1798521783.1112,
+          "tokens": 8,
+          "wall_s": 33.8472
+        }
+      ],
+      "identity": {
+        "binary": "1f34dcc86a4ea08bb140c270843d1b14264a74114384facdacb81549b0839c32",
+        "cloud": "CLOUD_PROVIDER_AWS",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "Tesla T4",
+          "total": 15360,
+          "used": 3
+        },
+        "links": [
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 498488,
+            "rtt_ms": 22.083,
+            "sent_bytes": 39336832
+          },
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 478979,
+            "rtt_ms": 3.13,
+            "sent_bytes": 40770263
+          }
+        ],
+        "memory_used_mib": 155,
+        "node": "host",
+        "region": "us-east",
+        "region_id": null,
+        "requests": 3
+      },
+      "index": 0
+    },
+    {
+      "answers": [
+        {
+          "answer": "The capital of Japan is Tokyo.",
+          "correct": true,
+          "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+          "first_s": 33.6124,
+          "question": 1,
+          "sent": 1798521783.1112,
+          "tokens": 8,
+          "wall_s": 34.0366
+        }
+      ],
+      "identity": {
+        "binary": "1f34dcc86a4ea08bb140c270843d1b14264a74114384facdacb81549b0839c32",
+        "cloud": "CLOUD_PROVIDER_GCP",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA L4",
+          "total": 23034,
+          "used": 4
+        },
+        "memory_used_mib": 286,
+        "node": "east",
+        "region": "us-east",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA L4 (22614 MiB, 22421 MiB free)"
+        ]
+      },
+      "index": 1
+    },
+    {
+      "answers": [
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 33.6053,
+          "question": 2,
+          "sent": 1798521783.1112,
+          "tokens": 8,
+          "wall_s": 34.0286
+        }
+      ],
+      "identity": {
+        "binary": "1f34dcc86a4ea08bb140c270843d1b14264a74114384facdacb81549b0839c32",
+        "cloud": "CLOUD_PROVIDER_OCI",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA A10",
+          "total": 23028,
+          "used": 3
+        },
+        "memory_used_mib": 335,
+        "node": "west",
+        "region": "us-east",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA A10 (22609 MiB, 22375 MiB free)"
+        ]
+      },
+      "index": 2
+    }
+  ],
+  "verified": true,
+  "experiment": {
+    "utc": "2026-12-29",
+    "billing_platform": "Modal",
+    "transport": "iroh QUIC with an authenticated HTTPS relay, IP transports disabled",
+    "model": {
+      "repo": "bartowski/SmolLM2-135M-Instruct-GGUF",
+      "revision": "09816acd5d99df7be770d85ea30822623dab342c",
+      "file": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+      "bytes": 105454432,
+      "sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d"
+    },
+    "llama_cpp": "b13733",
+    "relay_binary_sha256": "d8583975c060f1d0307e6482f572a7f334390edc825ef915531e7386d4db8af9",
+    "prompts": [
+      "What is the capital of France? Answer with just the city name.",
+      "What is the capital of Japan? Answer with just the city name.",
+      "What is the capital of Italy? Answer with just the city name."
+    ],
+    "max_tokens": 10,
+    "temperature": 0,
+    "seed": 17,
+    "control": "Same T4 after the split, serial requests. Use to check text only.",
+    "notes": "One overlapping round with cold initialization. The host counted three requests. Ranges are half-open. Memory reservations are estimates. The GGUF fits on one GPU."
+  }
+}

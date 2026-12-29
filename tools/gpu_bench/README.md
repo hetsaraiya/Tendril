@@ -9,6 +9,98 @@ python3 -m unittest discover -s tools/gpu_bench
 python3 tools/gpu_bench/analyze.py tools/gpu_bench/results/2026-12-28.jsonl
 ```
 
+## Shared model across different networks
+
+Read the [friends guide](../../docs/friends.md) for deployment. Build both
+executables before running the checks. The plan sweep reads the pinned
+public headers in [models.json](models.json) and prints twelve estimates.
+These estimates are independent of the GPU measurements.
+
+```bash
+cargo build --release --locked --workspace --features tendril-cluster/relay
+python3 tools/gpu_bench/friends_plans.py > /tmp/tendril-friends-plans.jsonl
+export BENCH_BIN="$PWD/target/release"
+```
+
+For a free relay rehearsal on Linux, put the CPU version of b13733
+on PATH, including both llama-server and ggml-rpc-server. Supply the
+pinned SmolLM2 file from [friends_run.py](friends_run.py) as `$smol`.
+The vision tests use the LFM3-VL-2B Q4_K_M file and its F16 projector
+from the manifest. Set `$vision` to the main file and `$mm` to the projector
+in the same directory. Only the host is passed model paths.
+
+```bash
+python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$smol"
+python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$vision" --projector "$mm"
+python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$vision" --projector "$mm" --pair
+```
+
+The namespace tests use three separate Linux networks on one CPU machine.
+They require unprivileged user and network namespaces, iproute2, iptables,
+and util-linux. The disposable router admits only member-initiated UDP to
+the host. Tests check loopback listeners, role isolation, three concurrent
+chats, unavailable chat after disconnect and optional recovery.
+`--require-pooled` checks that the model weights exceed **every configured
+planning budget**. This is a functional check, with no physical GPU claim.
+
+```bash
+python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$vision" \
+  --delay-ms 1 --max-memory 960MiB --require-pooled --text-only --recover
+python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$vision" \
+  --delay-ms 1 --max-memory 1200MiB --require-pooled --vision
+```
+
+For the [CPU warm-up experiment](results/friends-warmup-cpu.jsonl), run
+the following once per setting in order on, off, off, on, on, off, off,
+on. Append `--skip-warmup` for off. The three clients ask the same prompts
+as the three-GPU check, twice per trial. Both rounds must agree.
+
+```bash
+python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$smol" \
+  --delay-ms 25 --measure-server "$(command -v llama-server)"
+```
+
+The first member has 25 ms of added delay and the other has 50 ms,
+on one direction only. The cold measurement includes startup and all
+three initial answers. Median cold times were 22.35 s with normal warm-up
+and 23.33 s with it disabled. The public CLI keeps the engine default.
+
+### Paid cross-cloud runs
+
+[friends_app.py](friends_app.py) rents independent GPUs through Modal.
+It checks the reported cloud **and** GPU model before downloading
+anything on that node. The three allocations must be AWS T4, Google
+Cloud L4 and Oracle Cloud A10. Modal may schedule a different mix or
+queue an allocation. A placement mismatch fails the test. The external
+[TLS tunnel](https://modal.com/docs/guide/tunnels) carries authenticated
+relay traffic only. No inference, RPC or dashboard port is published.
+Protect the local job log. Store only the sanitized `FRIENDS_RESULT`
+object as evidence.
+
+These commands cost money. Choose one run, check the
+[GPU prices](https://modal.com/pricing) and
+[region multipliers](https://modal.com/docs/guide/region-selection)
+and review the function timeouts and network egress before launching.
+The harness disables retries and limits each function to one container.
+
+```bash
+# SmolLM2, short test, three US East networks
+modal run tools/gpu_bench/friends_app.py
+# LFM3-VL, one cold plus up to six warm rounds, then a one-T4 reference
+BENCH_FRIENDS=series modal run tools/gpu_bench/friends_app.py --series --vision
+```
+
+The earlier `BENCH_FRIENDS=vision` with `--vision` allowed all US regions.
+The `pair` profile with `--vision --pair` used a 4,096 MiB host budget
+and a 900 MiB worker budget. It skipped the empty engine warm-up.
+The two short image runs timed out and do not count as successful trials.
+Each participant in a completed trial must hold weights, increase GPU
+memory use and answer through its local chat endpoint. The test checks
+for overlapping requests, complete layer coverage, nonzero physical
+buffers and relay traffic. A reference is compared by exact answer bytes.
+
+## Earlier private-cluster benchmarks
+
 Each line of the exported JSONL is a model and placement from a single job.
 Keep the run ID when comparing two variants. The analyzer prints both single
 request and aggregate throughput, median time to first token, paired changes,

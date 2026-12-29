@@ -4,6 +4,8 @@ description = "The tendril command-line tool"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "tendril"
@@ -15,10 +17,12 @@ tendril-engines = { path = "../tendril-engines" }
 tendril-cluster = { path = "../tendril-cluster" }
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
-indicatif = "0.18"
 futures = "0.3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 local-ip-address = "0.6"
+rpassword = "7"
+tempfile = "3"
+sha2 = "0.10"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

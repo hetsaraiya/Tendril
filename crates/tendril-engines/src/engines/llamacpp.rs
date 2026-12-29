@@ -14,13 +14,75 @@ use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tendril_core::model::gguf::{read_header, GgufHeader};
+use tendril_core::model::gguf::{self, read_header, GgufHeader};
 
 pub struct LlamaCpp;
 
 pub const ID: &str = "llama.cpp";
+
 const SERVER: &[&str] = &["llama-server"];
 const RPC: &[&str] = &["ggml-rpc-server", "rpc-server", "llama-rpc-server"];
+
+/// The user can still choose a different install with TENDRIL_LLAMA_SERVER
+/// and TENDRIL_GGML_RPC_SERVER. Ordinary LAN engine lookup stays unchanged.
+pub fn friends_directory() -> Option<PathBuf> {
+    Some(dirs::data_local_dir()?.join("tendril").join("llama-b13733"))
+}
+
+/// A friend constructs its worker locally. No model URI, extra process,
+/// environment variable or command argument is supplied by the coordinator.
+pub fn rpc_role(id: &str, machine: &str, layers: (u64, u64)) -> Role {
+    let l = launch(ID, "rpc-server", &["-H", "127.0.0.1", "-p", "{port}", "-c"])
+        .env("LLAMA_CACHE", "{cache}")
+        .ready(Ready::Port);
+    let mut r = role(
+        id,
+        machine,
+        false,
+        Launch {
+            ready_timeout: 120,
+            ..l
+        },
+    );
+    r.launch.extra = serde_json::json!({ "layers": layers });
+    r
+}
+
+/// The two executables must come from a compatible RPC-enabled installation.
+/// A generic "llama-server is on PATH" isn't enough to plan a WAN split.
+pub async fn detect_shared(host: &HostFacts, coordinator: bool) -> Detection {
+    let mut d = LlamaCpp.detect(host).await;
+    if !d.ready {
+        return d;
+    }
+    if (host.apple_silicon || host.nvidia_gpus > 0) && d.devices == 0 {
+        d.ready = false;
+        d.notes = vec!["This build cannot see your GPU. Run tendril setup and check llama-server --list-devices before sharing.".into()];
+        return d;
+    }
+    let program = if coordinator { "server" } else { "rpc-server" };
+    let mut help = LlamaCpp
+        .locate()
+        .await
+        .and_then(|l| l.program(program).cloned())
+        .unwrap_or_default();
+    if !help.is_empty() {
+        help.push("--help".into());
+    }
+    let flags = run_capture(&help, Duration::from_secs(15))
+        .await
+        .unwrap_or_default();
+    let required: &[&str] = if coordinator {
+        &["--rpc ", "--fit ", "--cache-ram", "--ctx-checkpoints"]
+    } else {
+        &["--host", "--port", "--cache", "--device"]
+    };
+    if d.version.is_none() || !required.iter().all(|f| flags.contains(f)) {
+        d.ready = false;
+        d.notes.push("Install matching RPC-enabled llama-server and ggml-rpc-server on all machines (tested with b13733).".into());
+    }
+    d
+}
 
 /// Quantizations tried, best first, when the user doesn't pick one.
 const PREFERRED: &[&str] = &[
@@ -117,6 +179,10 @@ impl Engine for LlamaCpp {
             if let Some(out) = run_capture(&cmd, Duration::from_secs(20)).await {
                 let devs = parse_devices(&out);
                 d.devices = devs.len() as u32;
+                d.cuda_devices = inventory(&out, &devs, "CUDA");
+                if devs.len() == 1 {
+                    d.metal_device = inventory(&out, &devs, "MTL").pop();
+                }
                 for name in devs {
                     let a = accelerator(&name);
                     if !d.accelerators.contains(&a) {
@@ -177,7 +243,7 @@ impl Engine for LlamaCpp {
                 "local GGUF".to_string(),
                 Some(first),
             )
-        } else if hf::is_repo_id(&input) || input.ends_with(".gguf") {
+        } else if hf::is_repo_id(&input) || hf::split_repo(&input).0.ends_with(".gguf") {
             let ((headers, files), mm, id) = remote(&input, quant.as_deref()).await?;
             (headers, files, mm, id, "huggingface GGUF".to_string(), None)
         } else {
@@ -186,18 +252,22 @@ impl Engine for LlamaCpp {
                 req.model
             );
         };
-        let mut header = headers[0].clone();
-        for h in &headers[1..] {
-            header.tensors.extend(h.tensors.iter().cloned());
-        }
+        let header = GgufHeader::join(headers)?;
         let mut spec = header.to_spec(&id)?;
         spec.origin = origin;
         let mut files = files;
         let mut params = serde_json::json!({ "parts": files.len().max(1), "mmproj": null });
+        let mmproj = if req.text_only {
+            params["text_only"] = true.into();
+            None
+        } else {
+            mmproj
+        };
         let vision = mmproj.is_some();
         if let Some((f, size)) = mmproj {
             // The vision projector lives with the input embeddings on the head.
             spec.bytes.embed += tendril_core::Bytes(size);
+            params["projector_bytes"] = size.into();
             if local_path.is_some() {
                 params["mmproj_path"] = f.name.clone().into();
             } else {
@@ -211,6 +281,18 @@ impl Engine for LlamaCpp {
             .and_then(|v| v.as_str())
             .unwrap_or("unknown")
             .to_string();
+        let mut notes = vec![format!(
+            "{} layers ({arch}), {}",
+            spec.num_layers,
+            spec.repr.label()
+        )];
+        if let Some(lazy) = header.lazy_embeddings() {
+            params["lazy_embeddings"] = lazy.into();
+            notes.push(format!(
+                "Reads {} of per-layer embeddings on demand from local storage.",
+                gib(lazy)
+            ));
+        }
         Ok(ResolvedModel {
             engine: ID.into(),
             served_name: id.clone(),
@@ -218,11 +300,7 @@ impl Engine for LlamaCpp {
             task: Task::Chat,
             vision,
             layered: true,
-            notes: vec![format!(
-                "{} layers ({arch}), {}",
-                spec.num_layers,
-                spec.repr.label()
-            )],
+            notes,
             spec,
             files,
             local_path,
@@ -331,20 +409,7 @@ impl Engine for LlamaCpp {
                 .map(|m| m.detection.devices.max(1))
                 .unwrap_or(1);
             device_layers.extend(even_split(s.layers.1 - s.layers.0, devs as usize));
-            let l = launch(ID, "rpc-server", &["-H", "127.0.0.1", "-p", "{port}", "-c"])
-                .env("LLAMA_CACHE", "{cache}")
-                .ready(Ready::Port);
-            let mut r = role(
-                &id,
-                &s.machine,
-                false,
-                Launch {
-                    ready_timeout: 120,
-                    ..l
-                },
-            );
-            r.launch.extra = serde_json::json!({ "layers": [s.layers.0, s.layers.1] });
-            roles.push(r);
+            roles.push(rpc_role(&id, &s.machine, s.layers));
             rpc_ids.push(id);
         }
         let head_layers = head.layers.1 - head.layers.0;
@@ -366,7 +431,12 @@ impl Engine for LlamaCpp {
             .args(["-np".to_string(), p.concurrency.max(1).to_string()])
             .args(["-ngl".to_string(), ngl.to_string()])
             .args(["--alias", &model.served_name, "--jinja", "--no-webui"]);
-        if let Some(mm) = model.params.get("mmproj").and_then(|v| v.as_u64()) {
+        if model.params.get("lazy_embeddings").is_some() {
+            l = l.args(["--lazy-mode", "on"]);
+        }
+        if model.params["text_only"] == true {
+            l = l.args(["--no-mmproj"]);
+        } else if let Some(mm) = model.params.get("mmproj").and_then(|v| v.as_u64()) {
             l = l.args(["--mmproj".to_string(), format!("{{file:{mm}}}")]);
         } else if let Some(mm) = model.params.get("mmproj_path").and_then(|v| v.as_str()) {
             l = l.args(["--mmproj", mm]);
@@ -442,7 +512,7 @@ fn is_quant_tag(t: &str) -> bool {
             b.chars().next().is_some_and(|c| c.is_ascii_digit())
                 && b.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         }
-        None => matches!(u.as_str(), "BF16" | "F16" | "F32" | "MXFP4"),
+        None => matches!(u.as_str(), "BF16" | "F16" | "F32" | "MXFP4" | "NVFP4"),
     }
 }
 
@@ -453,53 +523,57 @@ fn expand(s: &str) -> PathBuf {
     }
 }
 
+/// Require all parts of this exact split, without mixing sibling variants.
+fn complete_parts(name: &str, names: &[String]) -> Option<Vec<String>> {
+    let parts = gguf::part_names(name).ok()?;
+    if parts.len() > names.len() {
+        return None;
+    }
+    parts
+        .map(|part| names.contains(&part).then_some(part))
+        .collect()
+}
+
 /// The parts of a local GGUF model (and a vision projector next to it).
 fn local_files(p: &Path, quant: Option<&str>) -> Result<(Vec<PathBuf>, Option<PathBuf>)> {
-    let (dir, chosen) = if p.is_dir() {
-        let names: Vec<String> = std::fs::read_dir(p)?
-            .flatten()
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| n.ends_with(".gguf") && !n.to_ascii_lowercase().contains("mmproj"))
-            .collect();
-        let pick =
-            choose(&names, quant).with_context(|| format!("no .gguf model in {}", p.display()))?;
-        (p.to_path_buf(), pick)
+    let directory = p.is_dir();
+    let dir = if directory {
+        p
+    } else {
+        p.parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    };
+    let names = std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".gguf") && dir.join(n).is_file())
+        .collect::<Vec<_>>();
+    let chosen = if directory {
+        choose(&names, quant)
+            .with_context(|| format!("no complete .gguf model in {}", p.display()))?
     } else {
         let name = p
             .file_name()
             .context("not a file")?
             .to_string_lossy()
             .to_string();
-        (
-            p.parent().unwrap_or(Path::new(".")).to_path_buf(),
-            vec![name],
-        )
-    };
-    let mut parts: Vec<PathBuf> = chosen.iter().map(|n| dir.join(n)).collect();
-    // A split model named by its first part: find the rest.
-    if parts.len() == 1 {
-        let name = chosen[0].clone();
-        if let Some((1, total)) = spec::gguf_part(&name) {
-            let prefix = &name[..name.rfind("-00001-of-").unwrap_or(0)];
-            parts = (1..=total)
-                .map(|i| dir.join(format!("{prefix}-{i:05}-of-{total:05}.gguf")))
-                .collect();
-            if let Some(missing) = parts.iter().find(|p| !p.exists()) {
-                bail!("{} is missing (part of a split GGUF)", missing.display());
-            }
+        if spec::gguf_part(&name).is_some() {
+            complete_parts(&name, &names)
+                .with_context(|| format!("incomplete split GGUF for {}", p.display()))?
+        } else {
+            vec![name]
         }
-    }
-    let mmproj = std::fs::read_dir(&dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .find(|f| {
-            f.file_name()
-                .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().contains("mmproj"))
-                && f.extension().is_some_and(|e| e == "gguf")
-        });
+    };
+    let parts = chosen.iter().map(|n| dir.join(n)).collect();
+    let mmproj = names
+        .iter()
+        .filter(|n| n.to_ascii_lowercase().contains("mmproj"))
+        .min()
+        .map(|n| dir.join(n));
     Ok((parts, mmproj))
 }
 
@@ -508,7 +582,7 @@ fn local_files(p: &Path, quant: Option<&str>) -> Result<(Vec<PathBuf>, Option<Pa
 /// all parts in order.
 fn choose(names: &[String], quant: Option<&str>) -> Option<Vec<String>> {
     let mut by_quant: Vec<(String, Vec<String>)> = Vec::new();
-    for n in names {
+    for n in names.iter().filter(|n| gguf::is_model_file(n)) {
         let q = spec::gguf_quant(n).unwrap_or_else(|| "?".into());
         match by_quant.iter_mut().find(|(k, _)| *k == q) {
             Some((_, v)) => v.push(n.clone()),
@@ -526,17 +600,16 @@ fn choose(names: &[String], quant: Option<&str>) -> Option<Vec<String>> {
     files.sort();
     // Several variants with the same tag (e.g. two unrelated files): prefer
     // one split set, else the first file.
-    if files.iter().any(|f| spec::gguf_part(f).is_some()) {
-        let first = files
-            .iter()
-            .find(|f| spec::gguf_part(f).is_some_and(|(i, _)| i == 1))?
-            .clone();
-        let prefix = first[..first.rfind("-00001-of-")?].to_string();
-        files.retain(|f| f.starts_with(&prefix) && spec::gguf_part(f).is_some());
-    } else {
-        files.truncate(1);
-    }
-    Some(files)
+    files
+        .iter()
+        .filter(|f| spec::gguf_part(f).is_some_and(|(i, _)| i == 1))
+        .find_map(|f| complete_parts(f, &files))
+        .or_else(|| {
+            files
+                .into_iter()
+                .find(|f| spec::gguf_part(f).is_none())
+                .map(|f| vec![f])
+        })
 }
 
 type Remote = (
@@ -575,33 +648,23 @@ async fn remote(input: &str, quant: Option<&str>) -> Result<Remote> {
             bail!("{repo} has no file {file}");
         }
         match spec::gguf_part(&file) {
-            Some(_) => choose(std::slice::from_ref(&file), None)
-                .filter(|v| v.len() > 1)
-                .unwrap_or_else(|| {
-                    let prefix = &file[..file
-                        .rfind("-of-")
-                        .and_then(|i| file[..i].rfind('-'))
-                        .unwrap_or(0)];
-                    let mut v: Vec<String> = ggufs
-                        .iter()
-                        .filter(|g| g.starts_with(prefix))
-                        .cloned()
-                        .collect();
-                    v.sort();
-                    v
-                }),
+            Some(_) => complete_parts(&file, &ggufs)
+                .with_context(|| format!("{repo} has an incomplete split GGUF for {file}"))?,
             None => vec![file],
         }
     } else {
         match choose(&ggufs, quant) {
             Some(c) => c,
             None => {
-                let mut have: Vec<String> =
-                    ggufs.iter().filter_map(|g| spec::gguf_quant(g)).collect();
+                let mut have: Vec<String> = ggufs
+                    .iter()
+                    .filter(|g| gguf::is_model_file(g))
+                    .filter_map(|g| spec::gguf_quant(g))
+                    .collect();
                 have.sort();
                 have.dedup();
                 bail!(
-                    "{repo} has no {} file; it has: {}",
+                    "{repo} has no complete {} model. Available quant tags: {}",
                     quant.unwrap_or("GGUF"),
                     have.join(", ")
                 );
@@ -690,6 +753,66 @@ fn parse_devices(out: &str) -> Vec<String> {
     devs
 }
 
+/// Refuse partial inventories. Falling back to the original machine path is
+/// safer than assigning bytes to the wrong device from a malformed listing.
+fn inventory(out: &str, names: &[String], prefix: &str) -> Vec<AcceleratorDevice> {
+    let (_, listing) = out.split_once("Available devices").unwrap_or_default();
+    let parse = |id: &String| -> Option<AcceleratorDevice> {
+        let index = id.strip_prefix(prefix)?.parse::<u32>().ok()?;
+        if *id != format!("{prefix}{index}") {
+            return None;
+        }
+        let text = listing.lines().find_map(|line| {
+            let (name, value) = line.trim().split_once(':')?;
+            (name == id).then_some(value.trim())
+        })?;
+        let (model, memory) = text.rsplit_once(" (")?;
+        let (total, free) = memory.strip_suffix(" MiB free)")?.split_once(" MiB, ")?;
+        let mib = |s: &str| s.trim().parse::<u64>().ok()?.checked_mul(1 << 20);
+        let (total, free) = (mib(total)?, mib(free)?);
+        (total > 0 && free <= total && !model.is_empty()).then(|| AcceleratorDevice {
+            id: id.clone(),
+            model: model.into(),
+            total,
+            free,
+        })
+    };
+    if names
+        .iter()
+        .enumerate()
+        .any(|(i, id)| names[..i].contains(id))
+    {
+        return vec![];
+    }
+    names
+        .iter()
+        .map(parse)
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
+}
+
+/// Translate a validated, ordered per-card placement into llama.cpp arguments.
+/// The extra offload position is the output head on the last GPU.
+pub fn pin_cuda(launch: &mut Launch, devices: &[(&str, u64)]) {
+    let names = devices.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    launch.args.extend(["--device".into(), names.join(",")]);
+    if devices.len() > 1 {
+        let counts = devices.iter().map(|(_, n)| *n).collect::<Vec<_>>();
+        let splits = tensor_split(&counts, counts.iter().sum::<u64>() + 1);
+        let values = splits
+            .into_iter()
+            .map(fmt_split)
+            .collect::<Vec<_>>()
+            .join(",");
+        launch.args.extend([
+            "--split-mode".into(),
+            "layer".into(),
+            "--tensor-split".into(),
+            values,
+        ]);
+    }
+}
+
 fn accelerator(dev: &str) -> String {
     let d = dev.to_ascii_uppercase();
     for (k, v) in [
@@ -741,6 +864,57 @@ fn fmt_split(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metal_working_set_comes_from_llama_cpp() {
+        let out = "Available devices:\n  MTL0: Apple M5 (10922 MiB, 9000 MiB free)\n";
+        let ids = parse_devices(out);
+        let card = inventory(out, &ids, "MTL").pop().unwrap();
+        assert_eq!(card.id, "MTL0");
+        assert_eq!(card.free, 9000 << 20);
+        assert!(inventory(out, &ids, "CUDA").is_empty());
+    }
+
+    #[test]
+    fn cuda_inventory_uses_llama_ids_and_free_memory() {
+        let out = "CUDA0: startup message\nAvailable devices:\n  CUDA0: Tesla T4 (14926 MiB, 14821 MiB free)\n  CUDA2: NVIDIA L4 (23034 MiB, 19280 MiB free)\n";
+        let devs = parse_devices(out);
+        let cards = inventory(out, &devs, "CUDA");
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].total, 14926 << 20);
+        assert_eq!(cards[1].id, "CUDA2");
+        assert_eq!(cards[1].model, "NVIDIA L4");
+        assert_eq!(cards[1].free, 19280 << 20);
+        for invalid in [
+            out.replace("19280", "99999"),
+            out.replace("19280", "unavailable"),
+            out.replace("CUDA2", "CUDA0"),
+            out.replace("CUDA2", "CUDA+2"),
+            out.replace("CUDA2", "Vulkan0"),
+        ] {
+            assert!(inventory(&invalid, &parse_devices(&invalid), "CUDA").is_empty());
+        }
+    }
+
+    #[test]
+    fn cuda_pinning_preserves_device_order_and_output_head() {
+        let mut l = launch(ID, "server", &[]);
+        pin_cuda(&mut l, &[("CUDA1", 20), ("CUDA0", 20)]);
+        assert_eq!(
+            l.args,
+            [
+                "--device",
+                "CUDA1,CUDA0",
+                "--split-mode",
+                "layer",
+                "--tensor-split",
+                "19.5,21.5"
+            ]
+        );
+        let mut l = launch(ID, "server", &[]);
+        pin_cuda(&mut l, &[("CUDA1", 24)]);
+        assert_eq!(l.args, ["--device", "CUDA1"]);
+    }
 
     /// llama.cpp's own assignment (src/llama-model.cpp), in f32.
     fn assign(ts: &[f64], n_layer: u64, ngl: u64) -> Vec<Option<usize>> {
@@ -818,6 +992,49 @@ mod tests {
         assert_eq!(split_quant("C:\\m.gguf", None), ("C:\\m.gguf".into(), None));
         assert_eq!(split_quant("D:\\models\\x.gguf", None).1, None);
         assert_eq!(split_quant("a/b:bf16", None).1.as_deref(), Some("BF16"));
+    }
+
+    #[test]
+    fn select_complete_model_without_draft_heads_or_sibling_shards() {
+        let names = [
+            "MTP-Model-Q4_K_M.gguf",
+            "mtp/Model-Q4_K_M.gguf",
+            "DFlash-Q4_K_M.gguf",
+            "imatrix.gguf",
+            "mmproj-Q4_K_M.gguf",
+            "Model-Q4_K_M-00002-of-00002.gguf",
+            "Model-Q4_K_M-00001-of-00002.gguf",
+            "Model-Q4_K_M-v2-00001-of-00002.gguf",
+        ]
+        .map(String::from);
+        assert!(choose(&names[..6], None).is_none());
+        let chosen = choose(&names, None).unwrap();
+        assert_eq!(chosen, [names[6].clone(), names[5].clone()]);
+        assert_eq!(complete_parts(&names[5], &names).unwrap(), chosen);
+        assert!(complete_parts(&names[7], &names).is_none());
+        assert!(complete_parts("x-00001-of-4294967295.gguf", &names).is_none());
+        assert!(choose(&["Model-with-MTP-NVFP4.gguf".into()], Some("NVFP4")).is_some());
+        let files = [
+            "LFM3-1.7B-DFlash2-Q4_K_M.gguf",
+            "LFM3-1.7B-DSpark-Q4_K_M.gguf",
+            "LFM3-1.7B-Q4_K_M.gguf",
+        ]
+        .map(String::from);
+        assert!(choose(&files[..2], None).is_none());
+        assert_eq!(choose(&files, Some("Q4_K_M")).unwrap(), [files[2].clone()]);
+        let dir = tempfile::tempdir().unwrap();
+        let file = |n| dir.path().join(&names[n]);
+        std::fs::write(file(0), []).unwrap();
+        std::fs::write(file(4), []).unwrap();
+        std::fs::write(file(5), []).unwrap();
+        assert!(local_files(&file(5), None).is_err());
+        assert!(local_files(dir.path(), None).is_err());
+        std::fs::write(file(6), []).unwrap();
+        for p in [file(5), file(6), dir.path().to_path_buf()] {
+            let (files, mm) = local_files(&p, None).unwrap();
+            assert_eq!(files, [file(6), file(5)]);
+            assert_eq!(mm, Some(file(4)));
+        }
     }
 
     #[test]

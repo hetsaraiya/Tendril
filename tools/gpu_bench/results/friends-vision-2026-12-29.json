@@ -1,0 +1,48 @@
+{
+  "admitted_s": 60.71,
+  "answers": [],
+  "detail": "model readiness timeout",
+  "elapsed_s": 170.469,
+  "engine": "b13733",
+  "error": "TimeoutError",
+  "last_engine_events": [
+    "0.55.035.204 I sched_reserve:        CPU compute buffer size =    12.12 MiB",
+    "0.55.035.207 I sched_reserve: graph: nodes = 1060, splits = 4, input objects = 4, input tensors = 13",
+    "0.55.035.212 I sched_reserve: reserve took 6601.53 ms, sched copies = 4",
+    "0.55.035.331 I cmn          init: llama threadpool init, n_threads = 2",
+    "0.55.035.387 I cmn  common_init_: warming up the model with an empty run - please wait ... (--no-warmup to disable)"
+  ],
+  "model": "LiquidAI/LFM3-VL-2B-GGUF",
+  "networks": [
+    {
+      "cloud": "AWS",
+      "device": "Tesla T4",
+      "index": 0,
+      "region": "us-west"
+    },
+    {
+      "cloud": "GCP",
+      "device": "NVIDIA L4",
+      "index": 1,
+      "region": "us-east"
+    },
+    {
+      "cloud": "OCI",
+      "device": "NVIDIA A10",
+      "index": 2,
+      "region": "us-east"
+    }
+  ],
+  "no_warmup": false,
+  "partial_buffers": [
+    "0.07.528.844 I load_tensors: offloaded 25/25 layers to GPU",
+    "0.07.528.858 I load_tensors:   CPU_Mapped model buffer size =   205.08 MiB",
+    "0.07.528.868 I load_tensors:        CUDA0 model buffer size =   486.48 MiB",
+    "0.07.528.870 I load_tensors: RPC0[127.0.0.1:51925] model buffer size =   273.66 MiB",
+    "0.07.528.871 I load_tensors: RPC0[127.0.0.1:54934] model buffer size =   280.68 MiB"
+  ],
+  "participants": 3,
+  "profile": "vision",
+  "rental": "Modal",
+  "verified": false
+}

@@ -1,6 +1,41 @@
 # Tendril
 
-**Run any model across the machines you already have — with the inference engine you choose.**
+**Run one model across computers you and your friends already own.**
+
+## Share a GGUF across different networks
+
+Each person [installs Tendril](#install) from the same revision, then runs `tendril setup`.
+It installs a matching build of llama.cpp for the current user. Keep all three
+terminals open. Only the host needs the full GGUF.
+
+```bash
+# On the host, check the file against example budgets for an Air and two T4s
+tendril plan --friends --cluster examples/friends.toml /path/to/model.gguf
+
+# Start the host, counting this machine as one of the three
+tendril serve --friends 3 --name air --max-memory 8GiB /path/to/model.gguf
+
+# On the second computer, paste the private invitation at the hidden prompt
+tendril join --invite --name east --max-memory 16GiB
+
+# On the third computer
+tendril join --invite --name west --max-memory 16GiB
+```
+
+Send **only the invitation** to friends you trust. Keep the host control token
+private. Once all three have joined and the model is ready, everyone can open
+**http://127.0.0.1:8080** on their own computer or run `tendril chat`.
+The group runs one model with a different range of layers on each machine.
+For a text chat without a vision projector, add `--text-only` to both
+`plan --friends` and `serve --friends`.
+Tendril checks free memory, context, temporary buffers and a margin before
+starting. On Apple Silicon, set a single budget for unified memory.
+
+This mode is experimental. The host sees prompts, workers receive weights,
+and a slow connection can limit every reply. See [the friends guide](docs/friends.md)
+for blocked UDP, a private relay, memory limits, and what has been tested.
+
+## Other engines on a local network
 
 Tendril finds your machines, plans where a model goes, starts the engine you pick on them
 (llama.cpp, vLLM, SGLang, Ollama, MLX-LM, exo, ComfyUI, stable-diffusion.cpp, whisper.cpp),
@@ -18,11 +53,12 @@ tendril chat
 
 ```bash
 git clone https://github.com/hetsaraiya/Tendril && cd Tendril
-cargo install --path crates/tendril-cli
+cargo install --locked --path crates/tendril-cli
+tendril setup          # for groups sharing a GGUF
 tendril engines        # which engines this machine has, and how to install the others
 ```
 
-Requires Rust 1.82+. Tendril itself runs no models: install at least one engine on each
+Requires Rust 1.91+. Install at least one engine on each
 machine that should compute. `tendril engines` (and the dashboard) show what is missing per
 machine with the command that installs it.
 
@@ -49,9 +85,10 @@ Python packages in the active Python (`TENDRIL_PYTHON`), and ComfyUI in `~/Comfy
 
 ### How traffic is protected
 
-- **Always:** machines join with the cluster token over an authenticated, encrypted link
-  (Noise `NNpsk0`). Engines listen on `127.0.0.1` only; the server reaches every engine's API
-  through an encrypted tunnel.
+- **Friends** use a session invitation, encrypted QUIC and a separate authenticated
+  control stream. Chat, the dashboard and RPC listen only on loopback.
+- **LAN clusters** use a cluster token over an authenticated, encrypted link
+  (Noise `NNpsk0`). The server reaches each local engine API through an encrypted tunnel.
 - **llama.cpp splits:** llama.cpp's RPC protocol is unencrypted and unauthenticated, so each
   `ggml-rpc-server` listens on localhost and `llama-server` reaches it through Tendril's
   tunnels. Nobody else on the network can reach it.
@@ -94,7 +131,65 @@ tendril load large-v3-turbo -e whisper.cpp
 ```
 
 Options: `--quantize`, `--context 32k`, `--concurrency 8`, `--machines a,b`,
-`--min-machines 2`, `--trusted-network`, `-y`.
+`--min-machines 2`, `--split-at 20`, `--replicas 2`, `--trusted-network`, `-y`.
+
+To test a specific llama.cpp boundary, select two eligible machines and use
+`--split-at N`. The first machine in the **plan** gets the first N transformer
+blocks and the other gets the rest. The serving CPU comes first on a CPU
+split. A serving GPU comes last. Check the preview before loading. Tendril
+checks both memory budgets. Leave `--replicas` unset for this experiment.
+The [CPU measurements](docs/gpu-benchmarks.md#remote-cache-reads) also compare
+an [optional llama.cpp RPC patch](tools/llama_rpc/README.md) at a fixed split.
+It requires a separate client build and leaves the peer unchanged.
+
+### Multiple NVIDIA GPUs with llama.cpp
+
+Use a recent CUDA build of llama.cpp. Tendril reads the device IDs and free memory
+reported by `llama-server --list-devices`. The plan shows the selected cards, layer
+ranges, memory estimates and launch commands. The dashboard offers the same controls
+under **Add model → Options**.
+
+```bash
+# One model spread over the GPUs it needs
+tendril load ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M --context 2048 --concurrency 4
+
+# Two independent copies for concurrent requests
+tendril load LiquidAI/LFM3-1.7B-GGUF:Q4_K_M --replicas 2 --context 2048 --concurrency 4
+```
+
+Run each example separately. A layer split increases capacity. Each replica needs
+a whole model on its own GPU. Four slots across two replicas give each copy two slots
+and each conversation the full context. The replica count must divide concurrency
+evenly. Use a repository ID to replicate across hosts. A local path can only be
+replicated on the server. Use `--min-machines 2` without `--replicas` to force a
+layer split across machines.
+
+Leaving replicas unset lets Tendril choose placement. Set `--replicas 1` to try a
+single GPU first, allowing a split within one host when needed. On two T4s,
+Tendril automatically uses one card for text-only LFM3-1.7B Q4_K with a single
+slot and context up to 2,048. See the [GPU benchmarks](docs/gpu-benchmarks.md)
+before picking a layout.
+
+Interactive `tendril chat` and the dashboard use a fresh cache key per conversation
+when you load multiple llama.cpp replicas. Clearing the chat resets the key.
+In your own client, send the same opaque `prompt_cache_key` in each chat request
+with the full conversation history and `"cache_prompt": true`. For example, add
+`"prompt_cache_key": "session-42"` to the JSON body. Among equally busy replicas,
+Tendril prefers the same server so llama.cpp can reuse a matching prompt prefix.
+A busy or unavailable server can change the destination. Without a key, ties rotate.
+Use `"cache_prompt": false` to disable reuse and ignore the hint.
+
+To check reuse on a running deployment, try a short conversation and inspect
+the cached tokens and time to first token on the second turn.
+
+```bash
+tendril bench --runs 1 --concurrency 1 --prompt-tokens 1024 --output-tokens 16 --turns 2
+```
+
+With two or more ready llama.cpp replicas, add `--rotate-replicas` to run the
+same conversation without a routing key. Both modes enable prompt caching.
+Use freshly loaded replicas for each comparison so previous prompts cannot
+warm the cache. Add `--json` for machine-readable results.
 
 ## The dashboard
 
@@ -127,7 +222,7 @@ One OpenAI-compatible API at `http://<server>:8080/v1`, whatever the engine:
 
 `"model"` picks the model when several are loaded. Control endpoints take
 `Authorization: Bearer <cluster token>`: `POST /api/plan`, `POST /api/models`
-(`{"engine", "model", "quantize"?, "context"?, "concurrency"?, "machines"?, "min_machines"?,
+(`{"engine", "model", "quantize"?, "context"?, "concurrency"?, "replicas"?, "split_at"?, "machines"?, "min_machines"?,
 "trusted_network"?, "expect_version"?}`), `POST /api/models/unload`, `POST /api/machines/remove`,
 `POST /api/machines/detect` (look for newly installed engines), `POST /api/stop`.
 `GET /api/status` and `GET /api/engines` need no token.
@@ -167,3 +262,4 @@ estimates, clearly labelled as such. Each engine's real speed differs.
 ## Project docs
 
 - [Architecture: crates, the engine trait, deployments, tunnels and security](docs/architecture.md)
+- [GPU benchmarks and reproducible experiments](docs/gpu-benchmarks.md)

@@ -150,17 +150,25 @@ pub async fn json(repo: &str, revision: &str, file: &str) -> Result<serde_json::
 
 /// The first `len` bytes of a remote file.
 pub async fn head_bytes(url: &str, len: u64) -> Result<Vec<u8>> {
-    let resp = client()?
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let limit = usize::try_from(len).context("GGUF header range exceeds address space")?;
+    let mut resp = client()?
         .get(url)
         .header(reqwest::header::RANGE, format!("bytes=0-{}", len - 1))
         .send()
         .await
         .with_context(|| format!("GET {url}"))?;
     check(resp.status(), url)?;
-    let full = resp.status() == reqwest::StatusCode::OK;
-    let mut b = resp.bytes().await?.to_vec();
-    if full {
-        b.truncate(len as usize);
+    // Some mirrors ignore Range and send a full shard. Stop reading as
+    // soon as we have the requested prefix, even for a 200 response.
+    let mut b = Vec::new();
+    while b.len() < limit {
+        let Some(chunk) = resp.chunk().await? else {
+            break;
+        };
+        b.extend_from_slice(&chunk[..chunk.len().min(limit - b.len())]);
     }
     Ok(b)
 }
@@ -182,6 +190,32 @@ pub async fn gguf_header(url: &str) -> Result<tendril_core::model::gguf::GgufHea
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn header_read_stops_even_if_mirror_ignores_range() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut lines = BufReader::new(&mut stream).lines();
+            while let Some(line) = lines.next_line().await.unwrap() {
+                if line.is_empty() {
+                    break;
+                }
+            }
+            // Return only the beginning of a much larger file. Waiting for
+            // the remainder of the body would turn this into an HTTP error.
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 31561116672\r\n\r\nGGUF1234")
+                .await
+                .unwrap();
+            stream.shutdown().await.unwrap();
+        });
+        assert_eq!(head_bytes(&url, 0).await.unwrap(), b"");
+        assert_eq!(head_bytes(&url, 4).await.unwrap(), b"GGUF");
+        server.await.unwrap();
+    }
 
     #[test]
     fn repo_ids() {

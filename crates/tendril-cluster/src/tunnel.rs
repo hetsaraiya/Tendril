@@ -130,6 +130,11 @@ pub enum Route {
     Local(u16),
     /// A role on another machine, through its tunnel listener.
     Remote { tunnel: String, target: String },
+    /// Reuse the connection the invited machine opened to us.
+    Friend {
+        conn: iroh::endpoint::Connection,
+        target: String,
+    },
 }
 
 /// A 127.0.0.1 listener that sends every connection along a [`Route`].
@@ -152,14 +157,21 @@ impl Forwarder {
             .context("cannot open a local port for a tunnel")?;
         let port = l.local_addr()?.port();
         let task = tokio::spawn(async move {
+            let mut active = tokio::task::JoinSet::new();
             loop {
-                let Ok((s, _)) = l.accept().await else {
-                    continue;
+                let socket = tokio::select! {
+                    next = l.accept() => next,
+                    _ = active.join_next(), if !active.is_empty() => continue,
                 };
+                let Ok((s, _)) = socket else { break };
                 let route = route.clone();
-                tokio::spawn(async move {
+                active.spawn(async move {
                     let _ = s.set_nodelay(true);
-                    if let Route::Remote { tunnel, target } = &route {
+                    if let Route::Friend { conn, target } = route {
+                        if let Err(e) = crate::friends::bridge(s, conn, Some(&target)).await {
+                            tracing::debug!("friend tunnel to {target}: {e:#}");
+                        }
+                    } else if let Route::Remote { tunnel, target } = &route {
                         match open(tunnel, &psk, target).await {
                             Ok(c) => {
                                 let _ = pipe(c, s).await;

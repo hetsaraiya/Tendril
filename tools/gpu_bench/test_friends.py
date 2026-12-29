@@ -1,0 +1,94 @@
+"""Audit the real three-cloud run offline, including its failure conditions."""
+
+import copy
+import json
+import unittest
+from pathlib import Path
+
+import friends_run as friends
+from friends_plans import cases
+
+RESULTS = Path(__file__).parent / "results"
+
+
+class FriendsEvidence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.record = json.loads((RESULTS / "friends-2026-12-29.json").read_text())
+
+    def test_control_and_split(self):
+        friends.validate(self.record)
+        self.assertTrue(friends.matches_control(self.record))
+        self.assertEqual(
+            [n["identity"]["cloud"] for n in self.record["nodes"]],
+            ["CLOUD_PROVIDER_AWS", "CLOUD_PROVIDER_GCP", "CLOUD_PROVIDER_OCI"],
+        )
+
+    def test_reject_missing_physical_evidence(self):
+        edits = {
+            "same cloud": lambda d: d["nodes"][1]["identity"].update(cloud=d["nodes"][0]["identity"]["cloud"]),
+            "same GPU": lambda d: d["nodes"][1]["identity"].update(gpu=d["nodes"][0]["identity"]["gpu"]),
+            "CPU fallback": lambda d: d["nodes"][1]["identity"].update(rpc_device=[]),
+            "no VRAM": lambda d: d["nodes"][2]["identity"].update(memory_used_mib=0),
+            "idle connection": lambda d: d["nodes"][0]["identity"]["links"][0].update(received_bytes=0),
+            "no shared buffers": lambda d: d["layout"].update(buffers=[]),
+            "duplicate layer": lambda d: d["layout"]["stages"][1]["layers"].__setitem__(0, 0),
+            "excessive reservation": lambda d: d["layout"]["stages"][1].update(memory_free=1),
+            "no answer": lambda d: d["nodes"][2].update(answers=[]),
+            "incorrect": lambda d: d["nodes"][1]["answers"][0].update(answer="London"),
+            "sequential": lambda d: d["nodes"][1]["answers"][0].update(sent=0),
+        }
+        for name, edit in edits.items():
+            with self.subTest(name):
+                invalid = copy.deepcopy(self.record)
+                edit(invalid)
+                with self.assertRaises(RuntimeError):
+                    friends.validate(invalid)
+
+    def test_different_control(self):
+        invalid = copy.deepcopy(self.record)
+        invalid["control"][1]["answer"] = "Tokyo"
+        with self.assertRaises(RuntimeError):
+            friends.matches_control(invalid)
+
+    def test_partial_weight_allocation_is_not_inference(self):
+        for profile in ("pair", "vision"):
+            record = json.loads((RESULTS / f"friends-{profile}-2026-12-29.json").read_text())
+            with self.assertRaises(RuntimeError):
+                friends.validate(record, pair=profile == "pair")
+
+    def test_cpu_qualification(self):
+        rows = [json.loads(s) for s in (RESULTS / "friends-warmup-cpu.jsonl").read_text().splitlines()]
+        self.assertEqual([r["warmup"] for r in rows], [True, False, False, True] * 2)
+        for row in rows:
+            self.assertTrue(row["cpu_only"])
+            self.assertEqual(row["answers"], rows[0]["answers"])
+            self.assertEqual(row["model_sha256"], friends.SLM["sha256"])
+            self.assertEqual(row["lost_member_http"], 503)
+            self.assertTrue(0 < row["load_s"] < row["cold_s"])
+
+    def test_pinned_header_plans(self):
+        lines = (RESULTS / "friends-plans.jsonl").read_text().splitlines()
+        for raw, (case, cluster, text) in zip(lines, cases(), strict=True):
+            d = json.loads(raw)
+            self.assertTrue(d["estimate"])
+            self.assertEqual((d["case"], d["cluster"], d["text_only"]), (case, f"examples/{cluster}.toml", text))
+            self.assertRegex(d["source"], r"\.gguf@[0-9a-f]{40}$")
+            p = d["plan"]
+            self.assertEqual((p["concurrency"], p["context"]), (3, 2048))
+            self.assertEqual(p["fits"], all(s["memory_needed"] <= s["memory_free"] for s in p["stages"]))
+            self.assertEqual(len(p["stages"]), 3)
+            self.assertEqual(p["stages"][-1]["machine"], "air")
+            self.assertEqual(p["stages"][-1]["memory_free"], 8 << 30)
+            self.assertEqual(p["remote_weight_bytes"], sum(s["weight_bytes"] for s in p["stages"][:-1]))
+            cursor = 0
+            for stage in p["stages"]:
+                a, b = stage["layers"]
+                self.assertTrue(a == cursor and a < b)
+                cursor = b
+            self.assertEqual(cursor, p["layers"])
+            if case == "bolt74_iq3" and cluster == "friends":
+                self.assertEqual(p["fits"], text)
+                self.assertTrue(all(s["memory_free"] < p["weight_bytes"] for s in p["stages"]))
+                if not text:
+                    self.assertIn("--text-only", p["hint"])

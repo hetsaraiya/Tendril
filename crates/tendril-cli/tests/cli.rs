@@ -71,3 +71,30 @@ fn other_commands_run() {
         assert!(ok, "{args:?}: {out}");
     }
 }
+
+#[test]
+fn shared_preview_uses_every_machine_and_the_hosts_budget() {
+    let Ok(file) = std::env::var("TENDRIL_E2E_GGUF") else {
+        return;
+    };
+    let cluster = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/friends.toml");
+    let (ok, out) = tendril(&[
+        "plan",
+        &file,
+        "--offline",
+        "--friends",
+        "--cluster",
+        cluster,
+        "--json",
+    ]);
+    assert!(ok, "{out}");
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["fits"], true);
+    assert_eq!(v["concurrency"], 3);
+    let stages = v["stages"].as_array().unwrap();
+    assert_eq!(stages.len(), 3);
+    assert_eq!(stages[2]["machine"], "air");
+    assert_eq!(stages[2]["memory_free"], 8_u64 << 30);
+    assert_eq!(stages[2]["serves_api"], true);
+    assert_eq!(stages[2]["layers"][1], v["layers"]);
+}
