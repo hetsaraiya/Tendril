@@ -122,6 +122,32 @@ the host and 1,920 s per worker. The harness checks the host's relay
 traffic during loading and stops on excessive uploads. These timeouts
 and transfer checks do not impose a provider spending cap.
 
+### Verify a recorded run without renting GPUs
+
+Pass a result JSON file or a private client log to the verifier. It checks
+the complete layer count in llama.cpp, every member's device, relay traffic,
+the overlap of all requests, their answer digests and the control when
+present. It reports the sum of the physical **model buffers** separately
+from the GGUF file size and planning budgets. CUDA runtime, KV and work
+buffers are excluded from that sum.
+
+```bash
+python3 tools/gpu_bench/friends_evidence.py tools/gpu_bench/results/friends-granite-prefetch-2026-12-29.json
+```
+
+For long capacity tests, `modal run --detach` keeps the job running if
+the local client disconnects. The GPU timeouts still apply. Before retrying
+an interrupted run, check its status and pipe the original app's logs into
+the verifier. Keep the app identifier and raw logs private.
+
+```bash
+modal app logs "$APP_ID" --tail 300 | python3 tools/gpu_bench/friends_evidence.py
+```
+
+Only complete verified capacity results produce server-side fragments.
+The verifier rejects missing or conflicting fragments. Its output contains
+the summary only.
+
 The earlier `BENCH_FRIENDS=vision` with `--vision` allowed all US regions.
 The `pair` profile with `--vision --pair` used a 4,096 MiB host budget
 and a 900 MiB worker budget. It skipped the empty engine warm-up.

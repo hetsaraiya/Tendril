@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 import friends_run as friends
+from friends_evidence import read_record, summarize
 from friends_plans import cases
 
 RESULTS = Path(__file__).parent / "results"
@@ -63,6 +64,56 @@ class FriendsEvidence(unittest.TestCase):
         self.assertEqual(sum(n["identity"]["direct_tensors"] for n in after["nodes"][1:]), 84)
         sent = [sum(link["sent_bytes"] for link in r["ready_links"]) for r in (before, after)]
         self.assertLess(sent[1], sent[0] * 0.20)
+
+    def test_detached_evidence_must_be_complete_and_consistent(self):
+        body = json.dumps(self.record, sort_keys=True)
+        fragments = [f"timestamp FRIENDS_EVIDENCE {i} {json.dumps(body[i:i + 1200])}"
+                     for i in range(0, len(body), 1200)]
+        full = "FRIENDS_RESULT " + body
+        self.assertEqual(read_record(full), self.record)
+        self.assertEqual(read_record("\n".join(reversed(fragments))), self.record)
+        self.assertEqual(read_record("\n".join([*fragments, full])), self.record)
+        for bad in (fragments[1:], [*fragments, 'FRIENDS_EVIDENCE 0 "conflict"'],
+                    [*fragments, 'FRIENDS_RESULT {}'], [full, full], ["no results"]):
+            with self.assertRaises(RuntimeError):
+                read_record("\n".join(bad))
+
+    def test_summary_distinguishes_capped_memory_from_physical_capacity(self):
+        record = json.loads((RESULTS / "friends-granite-prefetch-2026-12-29.json").read_text())
+        result = summarize(record)
+        self.assertEqual(result["answers"], 21)
+        self.assertFalse(result["buffers_exceed_every_card"])
+        self.assertEqual(result["host_bytes_until_ready"], 261844209)
+        self.assertEqual(result["gpu_weight_buffers_mib"], 1998.84)
+        self.assertEqual(result["median_slowest_warm_request_s"], 1.303)
+        for invalid in (0, 100_000_000_000):
+            record["ready_links"][0]["sent_bytes"] = invalid
+            with self.assertRaisesRegex(RuntimeError, "traffic"):
+                summarize(record)
+
+    def test_bolt_requires_more_physical_gpu_memory_than_any_participant_has(self):
+        record = json.loads((RESULTS / "friends-bolt74-2026-12-29.json").read_text())
+        result = summarize(record)
+        self.assertTrue(result["buffers_exceed_every_card"])
+        self.assertEqual(result["blocks_per_stage"], [41, 36, 11])
+        self.assertEqual(result["largest_gpu_mib"], 23034)
+        self.assertEqual(result["gpu_weight_buffers_mib"], 29671.49)
+        self.assertEqual(result["answers"], 21)
+        self.assertNotIn("matches_control", result)
+        self.assertEqual(result["host_bytes_until_ready"], 550667559)
+        self.assertEqual([m["identity"]["direct_tensors"] for m in record["nodes"][1:]], [118, 106])
+        larger = copy.deepcopy(record)
+        larger["nodes"][1]["identity"]["gpu"]["total"] = 64 * 1024
+        with self.assertRaisesRegex(RuntimeError, "physical card"):
+            friends.validate(larger)
+        # Simulate CPU spill even though the planner still requests all layers.
+        smaller = copy.deepcopy(record)
+        buffers = smaller["layout"]["buffers"]
+        for i, line in enumerate(buffers):
+            if "model buffer size" in line:
+                buffers[i] = line.split("=")[0] + "= 1000.00 MiB"
+        with self.assertRaisesRegex(RuntimeError, "measured GPU weight buffers"):
+            friends.validate(smaller)
 
     def test_seven_overlapping_image_rounds_match_the_reference(self):
         record = json.loads((RESULTS / "friends-series-2026-12-29.json").read_text())

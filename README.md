@@ -31,6 +31,12 @@ For a text chat without a vision projector, add `--text-only` to both
 Tendril checks free memory, context, temporary buffers and a margin before
 starting. On Apple Silicon, set a single budget for unified memory.
 
+In a [three-network test](docs/friends.md#a-3156-gb-model-on-three-separate-networks),
+a T4, L4 and A10 served **one 31.56 GB Bolt 74B model**. The GPU weight
+buffers exceeded the memory of the largest card. All three local clients
+received correct answers in seven simultaneous rounds. The first replies
+took nearly three minutes. Modal provisioned all three cloud machines.
+
 This mode is experimental. The host sees prompts, workers receive weights,
 and a slow connection can limit every reply. See [the friends guide](docs/friends.md)
 for blocked UDP, a private relay, memory limits, and what has been tested.

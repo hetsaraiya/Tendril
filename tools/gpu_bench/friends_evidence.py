@@ -1,0 +1,88 @@
+"""Verify a friends benchmark record or recover it from a private job log."""
+
+import argparse
+import json
+import re
+import statistics
+import sys
+from pathlib import Path
+
+from friends_run import matches_control, require, validate, verify_buffers
+
+
+def read_record(raw):
+    """Ignore unrelated log output and fail closed on mixed or incomplete runs."""
+    if raw.lstrip().startswith("{"):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            pass  # Provider logs may start with a different JSON message.
+    full = []
+    pieces = {}
+    for line in raw.splitlines():
+        if line.startswith("FRIENDS_RESULT "):
+            full.append(json.loads(line.split(" ", 1)[1]))
+        elif match := re.search(r'\bFRIENDS_EVIDENCE (\d+) (".*")\s*$', line):
+            offset, chunk = int(match[1]), json.loads(match[2])
+            require(pieces.setdefault(offset, chunk) == chunk, "conflicting results")
+    require(len(full) <= 1, "ambiguous job log")
+    if pieces:
+        body = ""
+        for offset, chunk in sorted(pieces.items()):
+            require(offset == len(body), "missing log fragment")
+            body += chunk
+        recovered = json.loads(body)
+        require(not full or full[0] == recovered, "server and client results differ")
+        return recovered
+    require(full, "no result in job log")
+    return full[0]
+
+
+def summarize(record):
+    require(record.get("verified") is True, "incomplete run")
+    validate(record, pair=record.get("participants") == 2)
+    layout = record["layout"]
+    nodes = record["nodes"]
+    turns = list(zip(*(n["answers"] for n in nodes), strict=True))
+    slowest = [max(r["wall_s"] for r in turn) for turn in turns]
+    buffer_mib = verify_buffers(layout, len(nodes), layout["stages"][-1]["layers"][1])
+    largest_mib = max(n["identity"]["gpu"]["total"] for n in nodes)
+    result = {
+        "model": layout["model"],
+        "blocks_per_stage": [s["layers"][1] - s["layers"][0] for s in layout["stages"]],
+        "gpu_weight_buffers_mib": round(buffer_mib, 2),
+        "largest_gpu_mib": largest_mib,
+        "buffers_exceed_every_card": buffer_mib > largest_mib,
+        "load_s": layout["load_s"],
+        "overlapping_rounds": len(turns),
+        "answers": len(nodes) * len(turns),
+        "slowest_cold_request_s": slowest[0],
+        "median_slowest_warm_request_s": round(statistics.median(slowest[1:]), 4) if len(slowest) > 1 else None,
+    }
+    if "control" in record:
+        result["matches_control"] = matches_control(record)
+        require(result["matches_control"] == record["matches_control"], "inconsistent control result")
+    if "ready_links" in record:
+        links = record["ready_links"]
+        final = {m["name"]: m["sent_bytes"] for m in nodes[0]["identity"]["links"]}
+        require(len(links) == len(final) and {m["name"] for m in links} == set(final)
+                and all(m["connection"] == "relay" and 0 < m["sent_bytes"] <= final[m["name"]] for m in links),
+                "invalid traffic at readiness")
+        result["host_bytes_until_ready"] = sum(m["sent_bytes"] for m in links)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", nargs="?", type=Path, help="JSON result or private log (default stdin)")
+    args = parser.parse_args()
+    raw = args.path.read_text() if args.path else sys.stdin.read()
+    try:
+        print(json.dumps(summarize(read_record(raw)), indent=2))
+    except (KeyError, ValueError, RuntimeError, TypeError, IndexError) as exc:
+        # Never echo an untrusted log, including de-serialization errors.
+        parser.exit(1, f"Incomplete or inconsistent benchmark evidence ({type(exc).__name__}).\n")
+
+
+if __name__ == "__main__":
+    main()

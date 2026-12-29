@@ -207,6 +207,37 @@ QUIC sessions terminate on the participants' machines.
 
 ## Evidence
 
+### A 31.56 GB model on three separate networks
+
+In the [Bolt 74B trial](../tools/gpu_bench/results/friends-bolt74-2026-12-29.json),
+one text-only UD-IQ3_XXS GGUF served all three people. Modal provisioned
+three machines in different clouds, with no shared disk. The team used
+an authenticated internet relay. The T4 hosted the group and contributed
+8 GiB to the plan. Its memory limit simulated a smaller participant.
+
+| Machine | Physical GPU memory | Planning limit | Transformer blocks | GPU memory in use at final sample |
+| --- | ---: | ---: | ---: | ---: |
+| Google Cloud L4, eastern US | 23,034 MiB | 14,221 MiB | 0–40 | 12,642 MiB |
+| Oracle Cloud A10, eastern US | 23,028 MiB | 14,221 MiB | 41–76 | 12,661 MiB |
+| AWS T4, western US | 15,360 MiB | 8,192 MiB | 77–87 | 5,759 MiB |
+
+llama.cpp reported **89/89 layers offloaded**, including the output layer.
+The GPU model buffers alone totaled **29,671.49 MiB**. They exceeded
+the largest card by 6,637.49 MiB. The last column includes runtime
+memory as well. No Apple device took part.
+
+The workers fetched 224 large tensors (24.82 GB) directly. The host sent
+550.67 MB through readiness, including overhead. Loading took 414.15 s
+after group formation. Initial downloads and joining took another 268.08 s.
+With three 2,048-token slots, **21 of 21 short answers were correct**.
+Each round contained one simultaneous request from each local endpoint.
+The slowest reply per round took 170.71, 57.05, 29.55, 2.69, 3.66, 3.03
+and 2.69 seconds. The model answered simple geography questions with a
+city name. Longer answers will take more time. There was no single-card
+speed comparison for this run.
+
+### Smaller text and image controls
+
 The [three-cloud text run](../tools/gpu_bench/results/friends-2026-12-29.json)
 used a T4 on AWS, an L4 on Google Cloud and an A10 on Oracle Cloud.
 Modal provisioned all three machines. Connections used an external
