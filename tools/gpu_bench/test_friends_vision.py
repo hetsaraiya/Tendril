@@ -16,6 +16,27 @@ RESULTS = Path(__file__).parent / "results"
 
 
 class ImageMember(unittest.TestCase):
+    def test_two_provider_qwen4_uses_all_endpoints_for_every_color(self):
+        record = evidence.read_record((RESULTS / "friends-qwen4-lightning-2026-12-29.json").read_text())
+        result = evidence.summarize(record)
+        self.assertEqual(result["clouds"], ["AWS", "GCP", "OCI"])
+        self.assertEqual(result["provisioners"], ["Modal", "Lightning AI", "Modal"])
+        self.assertEqual(result["blocks_per_stage"], [16, 16, 8])
+        self.assertFalse(result["buffers_exceed_every_card"])
+        self.assertEqual(result["overlapping_rounds"], 7)
+        self.assertEqual(result["answers"], 21)
+        self.assertGreater(result["initial_text_s"], 0)
+        self.assertEqual(record["nodes"][0]["identity"]["requests"], 22)
+        self.assertEqual(result["host_bytes_until_ready"], 967526623)
+        self.assertEqual(sum(m["identity"]["direct_tensors"] for m in record["nodes"][1:]), 129)
+        for node in record["nodes"]:
+            self.assertEqual({a["answer"].lower() for a in node["answers"]}, set(friends.COLORS))
+        bolt = evidence.read_record((RESULTS / "friends-bolt74-lightning-2026-12-29.json").read_text())
+        self.assertEqual(record["wan_files"], bolt["wan_files"])
+        del record["text_probe"]
+        with self.assertRaisesRegex(RuntimeError, "request counts"):
+            evidence.summarize(record)
+
     def test_failed_cold_image_cannot_count_as_accepted(self):
         record = json.loads((RESULTS / "friends-qwen4-cold-2026-12-29.json").read_text())
         self.assertFalse(record["verified"])

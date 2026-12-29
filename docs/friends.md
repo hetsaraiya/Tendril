@@ -438,6 +438,30 @@ and 2.69 seconds. The model answered simple geography questions with a
 city name. Longer answers will take more time. There was no single-card
 speed comparison for this run.
 
+### Qwen4 vision on two providers
+
+The [Qwen4-35B-A3B Q4_K_M run](../tools/gpu_bench/results/friends-qwen4-lightning-2026-12-29.json)
+used one sharded GGUF and a Q8 vision projector. A Lightning AI L4 on
+Google Cloud held blocks 0–15. Modal supplied the Oracle Cloud A10
+with blocks 16–31 and the AWS T4 with blocks 32–39 and the projector.
+The group had three 2,048-token slots and used the same host client
+libraries as the two-provider Bolt run.
+
+Each local endpoint submitted a different solid-color image per round.
+The colors rotated among endpoints. All **21 of 21** answers were
+correct across seven overlapping rounds. The slowest answer took 67.45 s
+in the first image round. The median of the slowest replies in the other
+six rounds was 5.14 s. A separate initial text question took 78.46 s.
+These one-word checks exercise the image path and shared access. They
+provide little information about complex visual reasoning.
+
+Group formation, including downloads, took 484.88 s. Loading took
+another 276.67 s. The two members fetched 129 tensors totaling 15.30 GB
+directly. The host sent 967.53 MB through readiness. The engine reported
+41/41 layers offloaded. Its 19,861.46 MiB of GPU weight buffers exceeded
+the configured 8/10/10 GiB shares but fit within the largest physical
+card. Some weights remained on disk. This run had no single-GPU control.
+
 ### Smaller text and image controls
 
 The [three-cloud text run](../tools/gpu_bench/results/friends-2026-12-29.json)
