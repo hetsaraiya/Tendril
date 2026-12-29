@@ -127,6 +127,7 @@ pub async fn run_host(opts: AgentOptions, ev: EventFn, pool: Arc<Pool>) -> Resul
         opts.local && pool.participants().is_some(),
         "missing local group"
     );
+    *pool.host_cache.lock().unwrap() = Some(opts.cache.clone());
     run_inner(opts, ev, Transport::Host(pool), None).await
 }
 
@@ -691,7 +692,7 @@ impl Vars {
 }
 
 /// A relative path that stays inside its directory.
-fn safe_rel(name: &str) -> Result<PathBuf> {
+pub(crate) fn safe_rel(name: &str) -> Result<PathBuf> {
     let p = Path::new(name);
     if name.is_empty()
         || p.is_absolute()

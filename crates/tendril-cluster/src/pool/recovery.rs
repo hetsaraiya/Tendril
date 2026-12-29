@@ -546,6 +546,37 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn host_shortfall_stops_the_group_before_members_start() {
+        let lab = Lab::new().await;
+        let cache = lab.dir.path().join("custom-cache");
+        *lab.pool.host_cache.lock().unwrap() = Some(cache.clone());
+        let req = lab.request();
+        assert!(lab.pool.plan(&req).await.unwrap().fits);
+        // Keep a valid, small layer geometry, then substitute an oversized
+        // remote file in the resolution cache without making HTTP requests.
+        {
+            let mut resolved = lab.pool.resolved.lock().unwrap();
+            let (_, model) = resolved.values_mut().next().unwrap();
+            model.local_path = None;
+            model.files = vec![tendril_engines::RemoteFile {
+                name: "org/model.gguf".into(),
+                url: "https://example.org/model.gguf".into(),
+                size: u64::MAX,
+                engine_dir: None,
+            }];
+        }
+        let plan = lab.pool.plan(&req).await.unwrap();
+        assert!(!plan.fits);
+        assert!(plan.reason.unwrap().contains("insufficient disk space"));
+        let err = lab.pool.load(&req).await.unwrap_err().to_string();
+        assert!(err.contains("insufficient disk space") && !err.contains("custom-cache"));
+        assert!(lab.pool.deployments().is_empty());
+        assert_eq!(lab.starts(), 0);
+        assert!(!cache.exists());
+    }
+
     #[tokio::test]
     async fn recovery_replaces_the_manual_unload_and_load() {
         // Default: the group is whole again, yet the host must do two things.

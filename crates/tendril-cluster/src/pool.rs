@@ -436,6 +436,8 @@ pub struct Pool {
     /// A fixed group shares a single model. Its HTTP admin and local
     /// agent are private, invited machines can only be RPC workers.
     participants: Option<usize>,
+    /// Provided by the local agent only. Never sent to a remote participant.
+    pub(crate) host_cache: Mutex<Option<std::path::PathBuf>>,
     psk: [u8; 32],
     machines: Mutex<BTreeMap<String, MachineEntry>>,
     deployments: Mutex<Vec<Arc<Deployment>>>,
@@ -516,6 +518,7 @@ impl Pool {
         let pool = Arc::new(Pool {
             psk: token::psk(&opts.token),
             participants,
+            host_cache: Mutex::new(None),
             opts,
             machines: Mutex::new(BTreeMap::new()),
             deployments: Mutex::new(Vec::new()),
@@ -1140,9 +1143,18 @@ impl Pool {
         };
         if let Some(size) = self.participants {
             let planner = engine.clone();
+            let cache = self.host_cache.lock().unwrap().clone();
             let (mut preview, model, result) = tokio::task::spawn_blocking(move || {
                 let result =
-                    shared::layout(&mut preview, &model, &machines, profiles, &*planner, size);
+                    shared::layout(&mut preview, &model, &machines, profiles, &*planner, size)
+                        .and_then(|(roles, budgets)| {
+                            if let Some(cache) = cache {
+                                for host in roles.iter().filter(|r| r.serves_api) {
+                                    crate::fetch::check_model_space(&cache, &host.launch.files)?;
+                                }
+                            }
+                            Ok((roles, budgets))
+                        });
                 (preview, model, result)
             })
             .await?;

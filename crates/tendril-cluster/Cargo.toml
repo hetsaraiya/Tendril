@@ -42,6 +42,7 @@ reqwest = { workspace = true, features = ["stream", "multipart"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 libc = "0.2"

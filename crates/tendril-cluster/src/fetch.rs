@@ -52,6 +52,71 @@ fn source_path(dest: &Path) -> std::path::PathBuf {
     s.into()
 }
 
+fn part_path(dest: &Path) -> std::path::PathBuf {
+    dest.with_extension(format!(
+        "{}part",
+        dest.extension()
+            .map(|e| format!("{}.", e.to_string_lossy()))
+            .unwrap_or_default()
+    ))
+}
+
+fn cached(url: &str, size: u64, dest: &Path, source: &mut File) -> Result<bool> {
+    if size == 0
+        || !dest
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == size)
+        || source.metadata()?.len() != url.len() as u64
+    {
+        return Ok(false);
+    }
+    let mut previous = vec![0; url.len()];
+    source.read_exact(&mut previous)?;
+    Ok(previous == url.as_bytes())
+}
+
+// The downloader sets the final length before receiving any ranges.
+// Only occupied blocks can reduce the space still needed for a .part.
+// This says nothing about which chunks are safe to reuse over the network.
+fn additional_space(size: u64, part: &Path) -> u64 {
+    #[cfg(unix)]
+    if let Ok(meta) = part.symlink_metadata() {
+        use std::os::unix::fs::MetadataExt;
+        if meta.is_file() && meta.len() == size {
+            return size.saturating_sub(meta.blocks().saturating_mul(512));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = part;
+    size
+}
+
+/// Check all shards and the projector together before any friend starts
+/// downloading. The writer still checks the sidecar again under its lock.
+pub(crate) fn check_model_space(cache: &Path, files: &[tendril_engines::RemoteFile]) -> Result<()> {
+    let mut volumes = std::collections::HashMap::new();
+    for f in files
+        .iter()
+        .filter(|f| f.engine_dir.is_none() && f.size > 0)
+    {
+        let dest = cache.join("models").join(crate::agent::safe_rel(&f.name)?);
+        if File::open(source_path(&dest))
+            .is_ok_and(|mut src| cached(&f.url, f.size, &dest, &mut src).unwrap_or(false))
+        {
+            continue;
+        }
+        if let Some((device, free)) = crate::machine::cache_volume(dest.parent().unwrap()) {
+            let (needed, available) = volumes.entry(device).or_insert((0u64, free));
+            *available = (*available).min(free);
+            *needed = needed.saturating_add(additional_space(f.size, &part_path(&dest)));
+        }
+    }
+    for (needed, free) in volumes.into_values() {
+        crate::machine::require_space(needed, Some(free)).context("host model cache")?;
+    }
+    Ok(())
+}
+
 // Never combine ranges from different versions of a moving tag. Only a
 // pinned Hub URL on the configured endpoint qualifies for restart.
 fn pinned(url: &str, endpoint: &str) -> bool {
@@ -151,24 +216,18 @@ fn download_with(
         .write(true)
         .open(source_path(dest))?;
     source.lock()?;
-    if size > 0
-        && std::fs::metadata(dest).is_ok_and(|m| m.len() == size)
-        && source.metadata()?.len() == url.len() as u64
-    {
-        let mut previous = vec![0; url.len()];
-        source.read_exact(&mut previous)?;
-        if previous == url.as_bytes() {
-            progress(size, size);
-            return Ok(());
-        }
+    if cached(url, size, dest, &mut source)? {
+        progress(size, size);
+        return Ok(());
+    }
+    let part = part_path(dest);
+    if size > 0 {
+        crate::machine::require_space(
+            additional_space(size, &part),
+            crate::machine::available_space(&part),
+        )?;
     }
     let client = client_for(url)?;
-    let part = dest.with_extension(format!(
-        "{}part",
-        dest.extension()
-            .map(|e| format!("{}.", e.to_string_lossy()))
-            .unwrap_or_default()
-    ));
     let resume = size > CHUNK && pinned(url, endpoint);
     if !resume || !std::fs::metadata(&part).is_ok_and(|m| m.len() == size) {
         source.set_len(0)?;
@@ -356,6 +415,78 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::sync::atomic::AtomicUsize;
     use std::sync::Arc;
+
+    #[cfg(unix)]
+    #[test]
+    fn combined_shards_and_projector_must_fit_before_any_download() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let available = crate::machine::available_space(root).unwrap().0;
+        let file = |name: &str, size| tendril_engines::RemoteFile {
+            url: format!("https://example.org/{name}"),
+            name: format!("org/repo/{name}"),
+            size,
+            engine_dir: None,
+        };
+        let mut files = vec![
+            file("1.gguf", available / 3),
+            file("2.gguf", available / 3),
+            file("unknown.gguf", 0),
+        ];
+        check_model_space(root, &files)?;
+        files.push(file("mmproj.gguf", available / 2 + 1));
+        let err = check_model_space(root, &files).unwrap_err();
+        assert!(format!("{err:#}").contains("insufficient disk space"));
+        assert!(!root.join("models").exists());
+        files[0].name = "../elsewhere".into();
+        assert!(check_model_space(root, &files)
+            .unwrap_err()
+            .to_string()
+            .contains("refusing"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sparse_files_do_not_claim_saved_space_and_cached_files_need_the_same_source() -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("m.gguf");
+        let part = part_path(&path);
+        let size = CHUNK * 3;
+        let mut f = File::create(&part)?;
+        f.set_len(size)?;
+        assert!(additional_space(size, &part) > size / 2);
+        f.write_all(&[42; 65536])?;
+        f.sync_all()?;
+        let allocated = f.metadata()?.blocks() * 512;
+        assert!(allocated > 0);
+        assert_eq!(
+            additional_space(size, &part),
+            size.saturating_sub(allocated)
+        );
+        assert_eq!(additional_space(size + 1, &part), size + 1);
+        drop(f);
+        std::fs::rename(&part, &path)?;
+        std::fs::write(source_path(&path), "url-a")?;
+        let hit = |url, n| cached(url, n, &path, &mut File::open(source_path(&path))?);
+        assert!(hit("url-a", size)?);
+        assert!(!hit("url-b", size)?);
+        assert!(!hit("url-a", size - 1)?);
+        assert!(!hit("url-a", 0)?);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn impossible_download_refuses_before_creating_the_part_or_contacting_source() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dest = tmp.path().join("never.gguf");
+        let error = download_file("invalid", u64::MAX, &dest, &mut |_, _| panic!()).unwrap_err();
+        assert!(error.to_string().contains("insufficient disk space"));
+        assert!(!part_path(&dest).exists());
+        Ok(())
+    }
 
     /// Serve one failed request at a predictable point in the transfer.
     fn server(

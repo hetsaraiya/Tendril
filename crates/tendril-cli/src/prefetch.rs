@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tendril_cluster::machine::{default_cache, engine_cache};
+use tendril_cluster::machine::{available_space, default_cache, engine_cache};
 use tendril_cluster::prefetch::Source;
 use tendril_core::Bytes;
 use tendril_engines::engines::llamacpp;
@@ -64,6 +64,12 @@ pub fn run(a: Args) -> Result<()> {
                 Bytes(estimate.reused_bytes),
                 Bytes(estimate.missing_bytes)
             );
+            if let Some(free) = available_space(&cache.join("rpc")) {
+                println!("{free} free on the cache drive.");
+                if estimate.missing_bytes > free.0 {
+                    println!("The download exceeds free space by {}. Repairs can reuse space. For a new cache, free space or set TENDRIL_CACHE to a larger drive.", Bytes(estimate.missing_bytes) - free);
+                }
+            }
             println!(
                 "To prepare this range, replace --estimate with --max-cache {}B.",
                 estimate.tensor_bytes

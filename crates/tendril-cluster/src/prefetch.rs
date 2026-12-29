@@ -307,11 +307,19 @@ impl Source {
         // Download what is clearly missing while hashing the saved files,
         // then replace any damaged ones.
         let absent: u64 = missing.iter().map(Span::size).sum();
+        if absent > 0 {
+            crate::machine::require_space(absent, crate::machine::available_space(&store.rpc))?;
+        }
         let (_, damaged) = tokio::try_join!(
             download_all(client, missing, &store, &saved),
             damaged(kept, &saved)
         )?;
         let fetched = absent + damaged.iter().map(Span::size).sum::<u64>();
+        // Replacing an existing file needs room for a temporary copy.
+        // The old file can be released as each repair finishes.
+        if let Some(largest) = damaged.iter().map(Span::size).max() {
+            crate::machine::require_space(largest, crate::machine::available_space(&store.rpc))?;
+        }
         download_all(client, damaged, &store, &saved).await?;
         ensure!(done.into_inner() == total, "incomplete tensor cache");
         Ok(CacheStats {

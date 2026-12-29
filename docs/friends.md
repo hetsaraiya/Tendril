@@ -25,10 +25,21 @@ CPU builds. Supply a compatible GPU driver on NVIDIA machines. Verify the
 listed accelerator before continuing. If several NVIDIA devices are visible,
 choose one with `export CUDA_VISIBLE_DEVICES=0` before starting Tendril.
 
-The host needs enough disk space for the entire model. A remote worker
-needs space for its own large cached tensors. Start with a local file, the
-first shard of a split GGUF, or a pinned Hugging Face file. For example,
-the following is a small text model.
+The host needs disk space for the entire model. A worker needs space
+for its own large cached tensors. Run `tendril doctor` to see the cache
+drive. To use another drive, set `TENDRIL_CACHE` on that machine before
+running Tendril, for example `export TENDRIL_CACHE=/Volumes/Models/tendril`.
+
+On Linux and macOS, the live group checks the host's available disk space
+before asking anyone to start. It counts the known sizes of missing GGUF
+shards and the vision projector together, allowing for space already
+allocated to partial downloads. A member using `--prefetch` also checks
+its own drive before fetching missing tensors. These checks cannot
+reserve space. Leave room for metadata, repairs and other programs.
+Unknown sizes and volumes that cannot report free space are skipped.
+
+Start with a local file, the first shard of a split GGUF, or a pinned
+Hugging Face file. For example, the following is a small text model.
 
 ```bash
 model=bartowski/SmolLM2-135M-Instruct-GGUF/SmolLM2-135M-Instruct-Q4_K_M.gguf@09816acd5d99df7be770d85ea30822623dab342c
@@ -282,7 +293,8 @@ tendril join --invite --name east --max-memory 16GiB --prefetch "$model"
 
 `--estimate` reads the public shard headers as needed and saves the
 tensor locations. It verifies existing files without downloading or
-repairing weights. With `--json`, `missing_bytes` includes any damaged
+repairing weights. The terminal shows free space when available. With
+`--json`, `missing_bytes` includes any damaged
 tensors and `reused_bytes` counts only verified data. For the download,
 use the full `tensor_bytes` as the minimum `--max-cache` budget. The
 estimate excludes header requests, transfer overhead and unrelated files.

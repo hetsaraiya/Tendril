@@ -139,17 +139,16 @@ pub fn run() -> Result<()> {
     }
 
     // Disk.
-    let cache = dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("tendril");
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let disk = disks
-        .list()
-        .iter()
-        .filter(|d| cache.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().as_os_str().len());
-    if let Some(d) = disk {
-        let avail = Bytes(d.available_space());
+    let cache = tendril_cluster::machine::default_cache();
+    let available = tendril_cluster::machine::available_space(&cache).or_else(|| {
+        sysinfo::Disks::new_with_refreshed_list()
+            .list()
+            .iter()
+            .filter(|d| cache.starts_with(d.mount_point()))
+            .max_by_key(|d| d.mount_point().as_os_str().len())
+            .map(|d| Bytes(d.available_space()))
+    });
+    if let Some(avail) = available {
         line(
             if avail.0 < 20 * GIB {
                 Status::Warn
