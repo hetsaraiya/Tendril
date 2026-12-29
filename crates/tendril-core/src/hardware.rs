@@ -80,7 +80,7 @@ pub struct NodeProfile {
     pub cpu_cores: u32,
     #[serde(default)]
     pub gpu_cores: Option<u32>,
-    /// System RAM (unified memory on Apple Silicon).
+    /// System RAM (unified memory on Apple Silicon and NVIDIA GB10).
     pub total_memory: Bytes,
     /// Discrete accelerator memory (VRAM), if any.
     #[serde(default)]
@@ -115,6 +115,10 @@ pub struct NodeProfile {
 }
 
 impl NodeProfile {
+    pub fn unified_cuda(&self) -> bool {
+        self.backend == Backend::Cuda && self.chip_key.as_deref() == Some("gb10")
+    }
+
     /// Effective bandwidth used by the cost model (GB/s).
     pub fn effective_bandwidth_gbs(&self) -> f64 {
         match self.measured_bandwidth_gbs {
@@ -148,7 +152,7 @@ impl NodeProfile {
                 let total = self.total_memory;
                 if let Some(w) = self.wired_limit {
                     (
-                        w,
+                        w.min(total),
                         format!("macOS GPU wired limit set to {w} (iogpu.wired_limit_mb)"),
                     )
                 } else {
@@ -161,6 +165,16 @@ impl NodeProfile {
                         ),
                     )
                 }
+            }
+            Backend::Cuda if self.unified_cuda() => {
+                let reserve = Bytes((self.total_memory.0 / 8).max(2 * GIB));
+                (
+                    self.total_memory.saturating_sub(reserve),
+                    format!(
+                        "{} unified memory minus {reserve} for the OS",
+                        self.total_memory
+                    ),
+                )
             }
             Backend::Cuda => {
                 let vram = self.accel_memory.unwrap_or(self.total_memory);
@@ -182,7 +196,8 @@ impl NodeProfile {
         self.usable_reason = reason;
         if let Some(avail) = self.available_memory {
             // For unified/CPU memory, other apps compete for the same pool.
-            if self.backend != Backend::Cuda && avail < self.usable_memory {
+            if (self.backend != Backend::Cuda || self.unified_cuda()) && avail < self.usable_memory
+            {
                 self.usable_memory = avail.saturating_sub(Bytes(512 * MIB));
                 self.usable_reason = format!(
                     "only {avail} free right now (other apps are using memory; close them to free more)"
@@ -273,8 +288,7 @@ pub fn detect_local(consider_free_memory: bool) -> NodeProfile {
     } else if let Some((name, vram)) = detect_nvidia() {
         node.chip = name.clone();
         node.backend = Backend::Cuda;
-        node.accel_memory = Some(vram);
-        node.available_memory = None;
+        node.accel_memory = vram;
         if let Some(p) = presets::match_detected(&name) {
             node.chip_key = Some(p.key.to_string());
             node.bandwidth_gbs = p.bandwidth_gbs;
@@ -282,6 +296,11 @@ pub fn detect_local(consider_free_memory: bool) -> NodeProfile {
         } else {
             node.bandwidth_gbs = 500.0;
             node.tflops = 40.0;
+        }
+        if node.unified_cuda() {
+            node.accel_memory = None;
+        } else {
+            node.available_memory = None;
         }
     } else {
         // Rough CPU compute estimate: cores * ~40 GFLOP/s (AVX2/NEON fp32).
@@ -394,7 +413,7 @@ fn detect_apple_gpu_cores() -> Option<u32> {
         .and_then(|v| v.trim().parse().ok())
 }
 
-fn detect_nvidia() -> Option<(String, Bytes)> {
+fn detect_nvidia() -> Option<(String, Option<Bytes>)> {
     let out = run_with_timeout(
         "nvidia-smi",
         &[
@@ -405,8 +424,12 @@ fn detect_nvidia() -> Option<(String, Bytes)> {
     )?;
     let line = out.lines().next()?;
     let (name, mem) = line.rsplit_once(',')?;
+    // Unified GB10 machines can report N/A for dedicated frame buffer memory.
+    if presets::match_detected(name).is_some_and(|p| p.key == "gb10") {
+        return Some((name.trim().to_string(), None));
+    }
     let mib: u64 = mem.trim().parse().ok()?;
-    Some((name.trim().to_string(), Bytes(mib * MIB)))
+    Some((name.trim().to_string(), Some(Bytes(mib * MIB))))
 }
 
 fn detect_battery() -> Option<bool> {

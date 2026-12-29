@@ -158,6 +158,9 @@ pub fn run(a: InspectArgs) -> Result<()> {
         for (i, b) in m.bytes.layers.iter().enumerate() {
             let att = match m.attention.get(i) {
                 Some(Attention::Sliding(w)) => format!("sliding {}", fmt_tokens(*w)),
+                Some(Attention::Indexed(n)) => format!("global + {n} index elements"),
+                Some(Attention::Stateless) => "feed-forward".into(),
+                Some(Attention::Recurrent(bytes)) => format!("state {}", Bytes(*bytes)),
                 _ => "global".into(),
             };
             t.row(vec![i.to_string(), b.to_string(), att]);

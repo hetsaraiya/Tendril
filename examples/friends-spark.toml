@@ -1,0 +1,15 @@
+# Simulated group. Use each person's real available memory in your copy.
+[[node]]
+name = "air"
+hardware = "m5:16"
+usable_memory = "8GiB"
+
+[[node]]
+name = "east"
+hardware = "t4:16"
+usable_memory = "14221MiB"
+
+[[node]]
+name = "spark"
+hardware = "gb10:128"
+usable_memory = "100GiB"

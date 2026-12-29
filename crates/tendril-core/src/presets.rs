@@ -322,6 +322,19 @@ pub static CHIPS: &[ChipPreset] = &[
         None,
         16
     ),
+    // GB10 shares its LPDDR5x with the Arm CPU. Use one memory budget.
+    // https://docs.nvidia.com/dgx/dgx-spark/hardware.html
+    chip!(
+        "gb10",
+        "NVIDIA DGX Spark (GB10)",
+        Cuda,
+        273.0,
+        125.0,
+        128.0,
+        false,
+        None,
+        20
+    ),
     chip!("t4", "NVIDIA T4", Cuda, 320.0, 65.0, 16.0, true, None, 8),
     chip!("l4", "NVIDIA L4", Cuda, 300.0, 121.0, 24.0, true, None, 8),
     chip!(
@@ -405,7 +418,10 @@ pub static CHIPS: &[ChipPreset] = &[
 ];
 
 pub fn find_chip(key: &str) -> Option<&'static ChipPreset> {
-    let k = normalize(key);
+    let mut k = normalize(key);
+    if matches!(k.as_str(), "dgxspark" | "spark") {
+        k = "gb10".into();
+    }
     CHIPS.iter().find(|c| normalize(c.key) == k).or_else(|| {
         // Also accept display names: "Apple M4 Pro", "RTX 4090", "4090".
         CHIPS.iter().find(|c| {
@@ -495,6 +511,7 @@ impl NodeProfile {
             },
             arch: match chip.backend {
                 Metal => "aarch64".into(),
+                Cuda if chip.key == "gb10" => "aarch64".into(),
                 _ => "x86_64".into(),
             },
             cpu_cores: chip.cpu_cores,
@@ -524,6 +541,11 @@ mod tests {
 
     #[test]
     fn detect_names() {
+        assert_eq!(match_detected("NVIDIA GB10").unwrap().key, "gb10");
+        let spark = node_from_spec("box", "dgx-spark:128").unwrap();
+        assert_eq!(spark.accel_memory, None);
+        assert_eq!(spark.arch, "aarch64");
+        assert_eq!(spark.usable_memory, Bytes::gib(112.0));
         assert_eq!(match_detected("Apple M4 Pro").unwrap().key, "m4-pro");
         assert_eq!(match_detected("Apple M4").unwrap().key, "m4");
         assert_eq!(match_detected("Apple M1 Max").unwrap().key, "m1-max");

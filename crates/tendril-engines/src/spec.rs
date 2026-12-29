@@ -37,6 +37,7 @@ pub fn opaque(id: &str, origin: &str, bytes: u64, working: u64) -> ModelSpec {
             final_norm: Bytes(0),
             lm_head: Bytes(0),
             largest_tensor: Bytes(0),
+            largest_block_tensor: None,
         },
         bytes_measured: true,
         moe: None,
@@ -63,6 +64,7 @@ pub fn gguf_quant(name: &str) -> Option<String> {
         "IQ3_M", "IQ4_XS", "IQ4_NL", "Q2_K_L", "Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q3_K_XL",
         "Q4_0", "Q4_1", "Q4_K_S", "Q4_K_M", "Q4_K_L", "Q4_K_XL", "Q5_0", "Q5_1", "Q5_K_S",
         "Q5_K_M", "Q5_K_L", "Q6_K_L", "Q6_K", "Q8_0", "Q8_K_XL", "BF16", "F16", "F32", "MXFP4",
+        "NVFP4",
     ];
     TAGS.iter()
         .filter(|t| {
@@ -77,15 +79,7 @@ pub fn gguf_quant(name: &str) -> Option<String> {
         .map(|t| t.to_string())
 }
 
-/// Part number and count of a split GGUF (`x-00002-of-00003.gguf`).
-pub fn gguf_part(name: &str) -> Option<(u32, u32)> {
-    let stem = name.strip_suffix(".gguf")?;
-    let i = stem.rfind("-of-")?;
-    let total: u32 = stem[i + 4..].parse().ok()?;
-    let j = stem[..i].rfind('-')?;
-    let n: u32 = stem[j + 1..i].parse().ok()?;
-    Some((n, total))
-}
+pub use tendril_core::model::gguf::gguf_part;
 
 #[cfg(test)]
 mod tests {

@@ -11,6 +11,8 @@ use crate::model::ModelSpec;
 use crate::units::{Bytes, MIB};
 use serde::{Deserialize, Serialize};
 
+pub mod shared;
+
 /// What the user intends to run.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Workload {
@@ -276,6 +278,9 @@ struct Prep<'a> {
     kv_read: Vec<u64>,
     head_params: u64,
     scratch_layers: Bytes,
+    /// With llama.cpp RPC the input stays at the coordinator, even when
+    /// the first transformer block is on another machine.
+    rpc: Option<shared::RpcLayout>,
 }
 
 impl<'a> Prep<'a> {
@@ -312,6 +317,7 @@ impl<'a> Prep<'a> {
                 m.params.lm_head
             },
             scratch_layers: attn + mlp + resid,
+            rpc: None,
         }
     }
 
@@ -325,13 +331,23 @@ impl<'a> Prep<'a> {
     ) -> MemoryBreakdown {
         let m = self.m;
         let mut weights = Bytes(self.layer_bytes[b] - self.layer_bytes[a]);
-        if first {
+        let input_here = self
+            .rpc
+            .map_or(first, |r| if r.host_last { last } else { first });
+        if input_here {
             weights += m.bytes.embed;
         }
         if last {
             weights += m.bytes.final_norm;
             if !(first && m.tie_embeddings) {
-                weights += m.head_bytes();
+                // The input is on the coordinator CPU and the output is
+                // offloaded. A tied output may still need a device copy,
+                // but the image projector is not part of that copy.
+                let projector = self
+                    .rpc
+                    .filter(|_| m.tie_embeddings)
+                    .map_or(Bytes::ZERO, |r| r.projector);
+                weights += m.head_bytes().saturating_sub(projector);
             }
         }
         let kv = Bytes(self.kv_ctx[b] - self.kv_ctx[a]).times(kv_scale(node, self.w));
@@ -349,10 +365,24 @@ impl<'a> Prep<'a> {
             Bytes(2 * self.w.prefill_chunk * m.hidden_size * 2 + 8 * MIB)
         };
         let runtime = node.backend.runtime_overhead();
-        let load_transient = m.bytes.largest_tensor.min(weights);
+        // llama.cpp keeps the input on the host CPU and the output on
+        // the last device. Use the maximum across *all* transformer blocks
+        // for the intermediate workers, including any expert tensors.
+        let largest = if self.rpc.is_some() && !input_here && !last {
+            m.bytes
+                .largest_block_tensor
+                .unwrap_or(m.bytes.largest_tensor)
+        } else {
+            m.bytes.largest_tensor
+        };
+        let load_transient = largest.min(weights);
         let steady = weights + kv + scratch + transport + runtime;
         let peak = steady.max(weights + runtime + load_transient);
-        let margin = node.usable_memory.scale(self.o.safety_frac);
+        let margin = if self.rpc.is_some() {
+            peak.scale(self.o.safety_frac) + Bytes(64 * MIB)
+        } else {
+            node.usable_memory.scale(self.o.safety_frac)
+        };
         MemoryBreakdown {
             weights,
             kv,
@@ -957,6 +987,26 @@ fn rank(plans: &mut [Plan], goal: Goal) {
     });
 }
 
+/// Recompute both device budgets for an exact boundary in engine order.
+/// Moving one block can change KV size, scratch space and the load-time peak.
+pub fn split_memory(
+    model: &ModelSpec,
+    workload: &Workload,
+    nodes: [&NodeProfile; 2],
+    cut: u64,
+) -> Option<[MemoryBreakdown; 2]> {
+    if cut == 0 || cut >= model.num_layers {
+        return None;
+    }
+    let opts = PlanOptions::default();
+    let prep = Prep::new(model, workload, &opts);
+    let cut = cut as usize;
+    Some([
+        prep.memory(nodes[0], 0, cut, true, false),
+        prep.memory(nodes[1], cut, model.num_layers as usize, false, true),
+    ])
+}
+
 /// Is there any feasible plan at all? (Fast path for advisors.)
 pub fn feasible(
     model: &ModelSpec,
@@ -989,6 +1039,27 @@ mod tests {
             ],
             Link::preset(link).unwrap(),
         )
+    }
+
+    #[test]
+    fn exact_cut_uses_all_memory_components_of_the_planner() {
+        let model = catalog::lookup("llama-3.2-3b").unwrap().spec();
+        let c = two_macs("thunderbolt");
+        let w = Workload::new(2048, 2);
+        let opts = PlanOptions {
+            min_stages: 2,
+            ..Default::default()
+        };
+        let p = plan(&model, &c, &w, &opts).selected.unwrap();
+        let nodes = [&c.nodes[p.stages[0].node], &c.nodes[p.stages[1].node]];
+        let mem = split_memory(&model, &w, nodes, p.stages[0].layer_end).unwrap();
+        for (stage, cost) in p.stages.iter().zip(mem) {
+            assert_eq!(cost.peak, stage.mem.peak);
+            assert_eq!(cost.kv, stage.mem.kv);
+            assert_eq!(cost.weights, stage.mem.weights);
+        }
+        assert!(split_memory(&model, &w, nodes, 0).is_none());
+        assert!(split_memory(&model, &w, nodes, model.num_layers).is_none());
     }
 
     #[test]

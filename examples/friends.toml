@@ -1,0 +1,17 @@
+# First machine hosts the group. Both T4 estimates use the single card's
+# observed 14821 MiB free less Tendril's 600 MiB CUDA reserve. Replace
+# these estimates with each participant's own available budget.
+[[node]]
+name = "air"
+hardware = "m5:16"
+usable_memory = "8GiB"
+
+[[node]]
+name = "east"
+hardware = "t4:16"
+usable_memory = "14221MiB"
+
+[[node]]
+name = "west"
+hardware = "t4:16"
+usable_memory = "14221MiB"

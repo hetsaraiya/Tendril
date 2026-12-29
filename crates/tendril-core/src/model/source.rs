@@ -8,6 +8,7 @@ use super::gguf;
 use super::safetensors::{self, TensorInfo};
 use super::ModelSpec;
 use anyhow::{anyhow, bail, Context, Result};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use std::time::Duration;
 pub enum ModelRef {
     /// Directory with config.json and *.safetensors.
     LocalDir(PathBuf),
-    /// A single .gguf file.
+    /// A single GGUF or any shard of a split model.
     LocalGguf(PathBuf),
     HfRepo {
         repo: String,
@@ -72,17 +73,25 @@ pub fn resolve(input: &str) -> Result<ModelRef> {
             if p.join("config.json").exists() {
                 return Ok(ModelRef::LocalDir(p));
             }
-            // A directory containing exactly one GGUF.
-            let ggufs: Vec<PathBuf> = std::fs::read_dir(&p)?
+            // A projector or draft head does not make the model ambiguous.
+            let mut ggufs: Vec<PathBuf> = std::fs::read_dir(&p)?
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "gguf"))
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| gguf::is_model_file(&n.to_string_lossy()))
+                        && p.is_file()
+                })
                 .collect();
-            if ggufs.len() == 1 {
-                return Ok(ModelRef::LocalGguf(ggufs[0].clone()));
+            ggufs.sort();
+            if let Some(first) = ggufs.first() {
+                let parts = local_gguf_parts(first)?;
+                if parts.eq(ggufs.iter().cloned()) {
+                    return Ok(ModelRef::LocalGguf(first.clone()));
+                }
             }
             bail!(
-                "{} has no config.json (and not exactly one .gguf file)",
+                "{} has no config.json or unambiguous complete GGUF model",
                 p.display()
             );
         }
@@ -138,6 +147,16 @@ fn expand_home(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+fn local_gguf_parts(path: &Path) -> Result<impl Iterator<Item = PathBuf> + '_> {
+    let name = path.file_name().and_then(|name| name.to_str());
+    Ok(
+        gguf::part_names(name.unwrap_or_default())?.map(move |part| match name {
+            Some(_) => path.with_file_name(part),
+            None => path.to_path_buf(),
+        }),
+    )
+}
+
 /// Options that affect inspection.
 #[derive(Clone, Debug, Default)]
 pub struct InspectOptions {
@@ -149,10 +168,17 @@ pub fn inspect(r: &ModelRef, opts: &InspectOptions) -> Result<ModelSpec> {
     match r {
         ModelRef::LocalDir(dir) => inspect_local_dir(dir),
         ModelRef::LocalGguf(p) => {
-            let f = std::fs::File::open(p).with_context(|| format!("open {}", p.display()))?;
-            let len = f.metadata().ok().map(|m| m.len());
-            let h = gguf::read_header(std::io::BufReader::new(f), len)?;
-            h.to_spec(&p.display().to_string())
+            let mut headers = Vec::new();
+            for part in local_gguf_parts(p)? {
+                let f = std::fs::File::open(&part)
+                    .with_context(|| format!("open {}", part.display()))?;
+                let len = f.metadata().ok().map(|m| m.len());
+                headers.push(
+                    gguf::read_header(std::io::BufReader::new(f), len)
+                        .with_context(|| format!("read {}", part.display()))?,
+                );
+            }
+            gguf::GgufHeader::join(headers)?.to_spec(&p.display().to_string())
         }
         ModelRef::Catalog(e) => Ok(e.spec()),
         ModelRef::HfRepo { repo, revision } => {
@@ -184,25 +210,26 @@ pub fn inspect(r: &ModelRef, opts: &InspectOptions) -> Result<ModelSpec> {
             if opts.offline {
                 bail!("cannot inspect a remote GGUF in offline mode");
             }
-            let url = format!("{}/{repo}/resolve/{revision}/{file}", hf_endpoint());
             let client = http_client()?;
-            let mut want = 4u64 << 20;
-            loop {
-                let bytes = fetch_range(&client, &url, 0, want)?;
-                let got = bytes.len() as u64;
-                match gguf::read_header(&bytes[..], None) {
-                    Ok(h) => {
-                        let mut s = h.to_spec(&format!("{repo}/{file}"))?;
-                        s.origin = "huggingface gguf (header only)".into();
-                        return Ok(s);
+            let mut headers = Vec::new();
+            for part in gguf::part_names(file)? {
+                let url = format!("{}/{repo}/resolve/{revision}/{part}", hf_endpoint());
+                let mut want = 4u64 << 20;
+                loop {
+                    let bytes = fetch_range(&client, &url, 0, want)?;
+                    match gguf::read_header(&bytes[..], None) {
+                        Ok(h) => {
+                            headers.push(h);
+                            break;
+                        }
+                        Err(_) if bytes.len() as u64 >= want && want < (256 << 20) => want *= 4,
+                        Err(e) => return Err(e).with_context(|| format!("read {part}")),
                     }
-                    Err(e) if got >= want && want < (256 << 20) => {
-                        let _ = e;
-                        want *= 4;
-                    }
-                    Err(e) => return Err(e),
                 }
             }
+            let mut s = gguf::GgufHeader::join(headers)?.to_spec(&format!("{repo}/{file}"))?;
+            s.origin = "huggingface gguf (header only)".into();
+            Ok(s)
         }
     }
 }
@@ -335,23 +362,23 @@ pub fn fetch_range(
     start: u64,
     len: u64,
 ) -> Result<Vec<u8>> {
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let end = start.checked_add(len - 1).context("byte range overflow")?;
     let resp = client
         .get(url)
-        .header(
-            reqwest::header::RANGE,
-            format!("bytes={}-{}", start, start + len - 1),
-        )
+        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
         .send()
         .with_context(|| format!("GET {url}"))?;
-    let resp = check(resp, url)?;
-    let full = resp.status() == reqwest::StatusCode::OK;
-    let mut body = resp.bytes()?.to_vec();
-    if full {
-        // Server ignored the range; slice it ourselves.
-        let s = (start as usize).min(body.len());
-        let e = ((start + len) as usize).min(body.len());
-        body = body[s..e].to_vec();
+    let mut resp = check(resp, url)?;
+    // Some mirrors ignore Range. Never buffer or download the whole shard
+    // just to read a header near the beginning.
+    if resp.status() == reqwest::StatusCode::OK && start != 0 {
+        std::io::copy(&mut (&mut resp).take(start), &mut std::io::sink())?;
     }
+    let mut body = Vec::new();
+    resp.take(len).read_to_end(&mut body)?;
     Ok(body)
 }
 
@@ -565,6 +592,83 @@ mod tests {
         ));
         let err = resolve("lama-3.1-8b").unwrap_err().to_string();
         assert!(err.contains("Did you mean"), "{err}");
+    }
+
+    #[test]
+    fn inspect_complete_gguf_from_directory_or_any_part() {
+        use gguf::write::{kv_str, kv_u32, string};
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("model-00001-of-00002.gguf");
+        let second = dir.path().join("model-00002-of-00002.gguf");
+        let make_part = |with_tensor: bool, index: u32| {
+            let mut f = b"GGUF".to_vec();
+            f.extend(3_u32.to_le_bytes());
+            f.extend(u64::from(with_tensor).to_le_bytes());
+            f.extend(if with_tensor { 3_u64 } else { 6_u64 }.to_le_bytes());
+            kv_u32(&mut f, "split.no", index);
+            kv_u32(&mut f, "split.count", 2);
+            kv_u32(&mut f, "split.tensors.count", 1);
+            if with_tensor {
+                string(&mut f, "blk.0.attn_q.weight");
+                f.extend(2_u32.to_le_bytes());
+                f.extend(256_u64.to_le_bytes());
+                f.extend(256_u64.to_le_bytes());
+                f.extend(12_u32.to_le_bytes());
+                f.extend(0_u64.to_le_bytes());
+            } else {
+                kv_str(&mut f, "general.architecture", "llama");
+                kv_u32(&mut f, "llama.block_count", 1);
+                kv_u32(&mut f, "llama.embedding_length", 256);
+            }
+            f
+        };
+        let read = |p: &Path| {
+            inspect(
+                &resolve(p.to_str().unwrap())?,
+                &InspectOptions { offline: true },
+            )
+        };
+        std::fs::write(&first, make_part(false, 0)).unwrap();
+        assert!(read(&first).is_err());
+        std::fs::write(&second, make_part(true, 0)).unwrap();
+        assert!(read(&second).unwrap_err().to_string().contains("split.no"));
+        std::fs::write(&second, make_part(true, 1)).unwrap();
+        for aux in ["mmproj-F16.gguf", "mtp-Q4_0.gguf", "imatrix.gguf"] {
+            std::fs::write(dir.path().join(aux), []).unwrap();
+        }
+        for p in [dir.path(), &first, &second] {
+            let spec = read(p).unwrap();
+            assert_eq!(spec.num_layers, 1);
+            assert_eq!(spec.bytes.layers[0].0, 36_864);
+        }
+        std::fs::write(dir.path().join("another-Q4.gguf"), []).unwrap();
+        assert!(read(dir.path()).is_err());
+    }
+
+    #[test]
+    fn byte_range_is_bounded_when_a_mirror_ignores_range() {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            for line in BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 31561116672\r\n\r\nGGUF1234")
+                .unwrap();
+        });
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        assert!(fetch_range(&client, &url, 0, 0).unwrap().is_empty());
+        assert!(fetch_range(&client, &url, u64::MAX, 2).is_err());
+        assert_eq!(fetch_range(&client, &url, 4, 4).unwrap(), b"1234");
+        server.join().unwrap();
     }
 
     #[test]

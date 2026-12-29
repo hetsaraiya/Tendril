@@ -136,6 +136,12 @@ impl Arch {
 pub enum Attention {
     Global,
     Sliding(u64),
+    /// Dense attention plus this many indexer key elements per token.
+    Indexed(u64),
+    /// A feed-forward-only block has no per-sequence state.
+    Stateless,
+    /// Fixed bytes of state per sequence, independent of context length.
+    Recurrent(u64),
 }
 
 /// Parameter counts per component. Bytes are derived from these and the
@@ -168,6 +174,10 @@ pub struct ComponentBytes {
     pub lm_head: Bytes,
     /// Largest single tensor (load-time transient).
     pub largest_tensor: Bytes,
+    /// Largest transformer-block tensor from a measured GGUF. A worker
+    /// without the input and output tables only receives block tensors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largest_block_tensor: Option<Bytes>,
 }
 
 impl ComponentBytes {
@@ -176,8 +186,7 @@ impl ComponentBytes {
     }
 }
 
-/// Mixture-of-experts facts. Tendril plans memory for MoE models but cannot
-/// execute them yet.
+/// Mixture-of-experts routing. All experts still need storage.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MoeInfo {
     pub experts: u64,
@@ -240,6 +249,19 @@ impl ModelSpec {
             let span = match self.attention.get(l).copied().unwrap_or(Attention::Global) {
                 Attention::Global => context,
                 Attention::Sliding(w) => context.min(w),
+                Attention::Indexed(keys) => {
+                    let index = keys
+                        .saturating_mul(kv_elem)
+                        .saturating_mul(context)
+                        .saturating_mul(seqs);
+                    total = total.saturating_add(index);
+                    context
+                }
+                Attention::Stateless => continue,
+                Attention::Recurrent(bytes) => {
+                    total = total.saturating_add(bytes.saturating_mul(seqs));
+                    continue;
+                }
             };
             total = total.saturating_add(per.saturating_mul(span).saturating_mul(seqs));
         }
@@ -291,6 +313,8 @@ impl ModelSpec {
         };
         m.bytes.lm_head = conv(m.params.lm_head);
         let biggest_layer_tensor = m.intermediate_size * m.hidden_size;
+        // A conversion invalidates the original file's measured sizes.
+        m.bytes.largest_block_tensor = None;
         m.bytes.largest_tensor = conv_emb(m.params.embed)
             .max(conv(biggest_layer_tensor))
             .max(m.bytes.lm_head);
