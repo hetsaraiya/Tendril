@@ -171,6 +171,17 @@ CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
   prefetch::tests::bench -- --ignored --nocapture
 ```
 
+The current test also measures [reusing the tensor directory](results/friends-prefetch-headers-cpu.jsonl).
+For eight shards with four 12 MiB tensors each, it runs four warm checks
+with the directory present, removed, removed, then present. Removing
+only the directory forces fresh header requests while keeping every
+weight file and receipt intact. All four checks verify the same 384 MiB.
+At 100 ms simulated RTT and 100 Mbit/s per connection, both controls
+made 16 HTTP requests including redirects and fetched 32 MiB of headers.
+Both cached checks made zero requests. Median verification time fell from
+3.48 s to 2.22 s. The other five workloads also made zero requests with
+the directory present. The Rust test asserts the transfer counts.
+
 ### Paid cross-cloud runs
 
 [friends_app.py](friends_app.py) rents independent GPUs through Modal.

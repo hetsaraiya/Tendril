@@ -14,9 +14,12 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tempfile::NamedTempFile;
-use tendril_core::model::gguf::{self, GgufHeader};
+use tendril_core::model::gguf;
 use tendril_engines::{engines::llamacpp::WeightCache, hf};
 use tokio::sync::mpsc;
+
+mod directory;
+use directory::Directory;
 
 /// Tensor requests in flight. Each one uses its own connection and holds at
 /// most `(QUEUE + 2) * BLOCK` of weights, about 10 MiB for all of them.
@@ -100,7 +103,7 @@ impl Span<'_> {
 
 fn assigned<'a>(
     url: &'a str,
-    header: &GgufHeader,
+    header: &Directory,
     (first, last): (u64, u64),
     policy: WeightCache,
 ) -> Result<Vec<Span<'a>>> {
@@ -204,7 +207,7 @@ impl Source {
         let headers: Vec<_> = self
             .urls
             .iter()
-            .map(|url| async move { (url, retry(|| hf::gguf_header_with(client, url)).await) })
+            .map(|url| async move { (url, Directory::load(client, cache, url).await) })
             .collect();
         let mut headers = stream::iter(headers).buffered(HEADERS);
         while let Some((url, header)) = headers.next().await {
@@ -614,9 +617,7 @@ mod tests {
             size,
         };
         let limit = 10 << 20;
-        let header = GgufHeader {
-            version: 3,
-            meta: Default::default(),
+        let header = Directory {
             data_start: 4096,
             tensors: vec![
                 tensor("blk.1.attn.weight", limit),
@@ -877,6 +878,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn prepared_member_can_verify_all_shards_without_an_origin() -> Result<()> {
+        let size = 4 << 20;
+        let origin = Origin::start(
+            vec![origin::shard(0, 1, size, 16), origin::shard(1, 1, size, 16)],
+            Link::default(),
+        )
+        .await;
+        let tmp = tempfile::tempdir()?;
+        let online = Client::builder().no_proxy().build()?;
+        let offline = Client::builder().no_proxy().https_only(true).build()?;
+        let source = || Source::new(origin.urls()).for_host(true);
+        let fill = |client: Client, budget| {
+            let source = source();
+            let cache = tmp.path();
+            async move { source.fill(&client, cache, (0, 2), budget, |_, _| ()).await }
+        };
+        let bytes = 2 * size;
+        assert_eq!(fill(online.clone(), bytes).await?.fetched_bytes, bytes);
+        origin.take_counts();
+        // A new member process has only the disk cache. This client
+        // rejects both test URLs even if it tries to read a single byte.
+        let hit = fill(offline.clone(), bytes).await?;
+        assert_eq!((hit.reused_bytes, hit.fetched_bytes), (bytes, 0));
+        assert!(fill(offline, bytes - 1)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("budget"));
+        assert_eq!(origin.take_counts(), (0, 0, 0));
+
+        // A valid index copied under another shard's key must be rejected.
+        let indexes = tmp.path().join(directory::CACHE_DIR);
+        let names = files(&indexes);
+        assert_eq!(names.len(), 2);
+        std::fs::copy(indexes.join(&names[0]), indexes.join(&names[1]))?;
+        origin.take_ranges();
+        assert_eq!(fill(online.clone(), bytes).await?.reused_bytes, bytes);
+        assert!(origin.take_ranges().is_empty());
+        assert_eq!(origin.take_counts().2, 4 << 20);
+        std::fs::write(indexes.join(&names[0]), b"truncated")?;
+        assert_eq!(fill(online, bytes).await?.reused_bytes, bytes);
+        assert_eq!(origin.take_counts().2, 4 << 20);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn prefetch_before_join_reuses_only_the_requested_blocks() -> Result<()> {
         let size = 11 << 20;
         let origin = Origin::start(vec![origin::shard(0, 4, size, 100)], Link::default()).await;
@@ -1016,14 +1063,35 @@ mod tests {
             let client = Client::builder().no_proxy().build()?;
             let tmp = tempfile::tempdir()?;
             let bytes = shards * blocks * size * MIB;
-            for phase in ["cold", "warm"] {
+            // Keep identical verified weight files throughout the warm
+            // comparison. Only discard this test's saved tensor locations.
+            let phases: &[_] = if shards > 1 {
+                &["cold", "warm", "refetch", "refetch", "warm"]
+            } else {
+                &["cold", "warm"]
+            };
+            for &phase in phases {
+                if phase == "refetch" {
+                    std::fs::remove_dir_all(tmp.path().join(directory::CACHE_DIR))?;
+                }
                 let start = std::time::Instant::now();
-                source
+                let stats = source
                     .fill(&client, tmp.path(), (0, shards * blocks), bytes, |_, _| ())
                     .await?;
                 let seconds = start.elapsed().as_secs_f64();
                 let (requests, connections, sent) = origin.take_counts();
                 let ranges = origin.take_ranges().len();
+                if phase != "cold" {
+                    assert_eq!(
+                        (stats.reused_bytes, stats.fetched_bytes, ranges),
+                        (bytes, 0, 0)
+                    );
+                    if phase == "warm" {
+                        assert_eq!((requests, connections, sent), (0, 0, 0));
+                    } else {
+                        assert_eq!((requests, sent), (2 * shards as usize, shards * (4 << 20)));
+                    }
+                }
                 println!(
                     "{name:24} {phase} {seconds:7.2} s  tensor_requests={ranges:<3} http_requests={requests:<4} connections={connections:<3} body_bytes={sent}"
                 );

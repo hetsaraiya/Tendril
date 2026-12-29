@@ -222,6 +222,14 @@ plan changes, Tendril can reuse overlapping blocks. It fetches any
 missing eligible weights for the actual range. Previously cached
 blocks remain available on disk.
 
+Tendril saves the tensor locations for each pinned shard alongside
+the member's cache. If all the locations and weights are intact,
+`join --prefetch` can verify the assignment without contacting the
+model repository again. The member still needs a route to the host.
+A missing or damaged index triggers a fresh header lookup. Changes
+to the model revision use separate indexes. An index larger than
+16 MiB is read from the repository on each join.
+
 When the host uses `--wan`, include it on `plan --friends`, `prefetch`
 and `join --prefetch`. The larger eligible set may need a larger budget.
 Use the byte limit printed by the matching plan.

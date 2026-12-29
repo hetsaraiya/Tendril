@@ -1,0 +1,15 @@
+{"case": "many/conn-100", "phase": "cold", "seconds": 9.36, "tensor_requests": 16, "http_requests": 34, "connections": 6, "body_bytes": 406913024}
+{"case": "many/conn-100", "phase": "warm", "seconds": 2.72, "tensor_requests": 0, "http_requests": 0, "connections": 0, "body_bytes": 0}
+{"case": "many/conn-100/link-300", "phase": "cold", "seconds": 12.26, "tensor_requests": 16, "http_requests": 34, "connections": 6, "body_bytes": 406913024}
+{"case": "many/conn-100/link-300", "phase": "warm", "seconds": 2.05, "tensor_requests": 0, "http_requests": 0, "connections": 0, "body_bytes": 0}
+{"case": "many/link-300", "phase": "cold", "seconds": 11.92, "tensor_requests": 16, "http_requests": 34, "connections": 7, "body_bytes": 406913024}
+{"case": "many/link-300", "phase": "warm", "seconds": 2.19, "tensor_requests": 0, "http_requests": 0, "connections": 0, "body_bytes": 0}
+{"case": "large/conn-100", "phase": "cold", "seconds": 11.32, "tensor_requests": 8, "http_requests": 18, "connections": 6, "body_bytes": 406847488}
+{"case": "large/conn-100", "phase": "warm", "seconds": 2.15, "tensor_requests": 0, "http_requests": 0, "connections": 0, "body_bytes": 0}
+{"case": "shards/conn-100", "phase": "cold", "seconds": 9.49, "tensor_requests": 16, "http_requests": 48, "connections": 7, "body_bytes": 436273152}
+{"case": "shards/conn-100", "phase": "warm", "seconds": 2.07, "tensor_requests": 0, "http_requests": 0, "connections": 0, "body_bytes": 0}
+{"case": "shards/conn-100", "phase": "refetch", "seconds": 3.26, "tensor_requests": 0, "http_requests": 16, "connections": 0, "body_bytes": 33554432}
+{"case": "shards/conn-100", "phase": "refetch", "seconds": 3.7, "tensor_requests": 0, "http_requests": 16, "connections": 0, "body_bytes": 33554432}
+{"case": "shards/conn-100", "phase": "warm", "seconds": 2.36, "tensor_requests": 0, "http_requests": 0, "connections": 0, "body_bytes": 0}
+{"case": "many/unpaced", "phase": "cold", "seconds": 2.76, "tensor_requests": 16, "http_requests": 34, "connections": 8, "body_bytes": 406913024}
+{"case": "many/unpaced", "phase": "warm", "seconds": 2.16, "tensor_requests": 0, "http_requests": 0, "connections": 0, "body_bytes": 0}
