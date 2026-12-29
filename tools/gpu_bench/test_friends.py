@@ -250,3 +250,47 @@ class FriendsEvidence(unittest.TestCase):
                 self.assertTrue(all(s["memory_free"] < p["weight_bytes"] for s in p["stages"]))
                 if not text:
                     self.assertIn("--text-only", p["hint"])
+
+    def test_wan_prefetch_changes_only_download_estimates(self):
+        def plans(name):
+            return [json.loads(s) for s in (RESULTS / name).read_text().splitlines()]
+
+        baseline = plans("friends-plans.jsonl")
+        wan = plans("friends-plans-wan.jsonl")
+        for before, after in zip(baseline, wan, strict=True):
+            with self.subTest(case=after["case"], cluster=after["cluster"], text_only=after["text_only"]):
+                p, q = before["plan"], after["plan"]
+                self.assertTrue(q.pop("wan"))
+                old = p.pop("prefetch_eligible_bytes")
+                new = q.pop("prefetch_eligible_bytes")
+                self.assertLess(old, new)
+                self.assertLessEqual(new, p["remote_weight_bytes"])
+                total = 0
+                for stage in q["stages"]:
+                    eligible = stage.pop("prefetch_eligible_bytes")
+                    self.assertTrue(0 <= eligible <= stage["weight_bytes"])
+                    if stage["serves_api"]:
+                        self.assertEqual(eligible, 0)
+                    total += eligible
+                self.assertEqual(total, new)
+                self.assertEqual(before, after)
+
+    def test_wan_cache_upload_trials_use_the_same_client_and_vision_model(self):
+        rows = [json.loads(line) for line in (RESULTS / "friends-cache-wan-cpu.jsonl").read_text().splitlines()]
+        self.assertEqual([r["wan_prefetch"] for r in rows], [True, False, False, True])
+        reference = rows[0]
+        for row in rows:
+            self.assertTrue(row["cpu_only"] and row["prefetch"])
+            self.assertEqual(row["binary"], reference["binary"])
+            self.assertEqual(row["client_files"], reference["client_files"])
+            self.assertEqual(row["stages"], [[0, 1], [1, 13], [13, 24]])
+            self.assertEqual(row["paths"], ["relay", "relay"])
+            self.assertEqual(row["context"], 512)
+            self.assertEqual(row["roles"], 3)
+            self.assertEqual(row["answers"], ["Red", "Green", "Blue"])
+            self.assertEqual(row["model_sha256"], friends.VISION["files"]["LFM3-VL-2B-Q4_K_M.gguf"]["sha256"])
+            self.assertEqual(row["projector_sha256"], friends.VISION["files"]["mmproj-LFM3-VL-2B-F16.gguf"]["sha256"])
+            self.assertEqual(row["direct_tensors"], 115 if row["wan_prefetch"] else 11)
+            self.assertGreater(row["host_sent_at_ready"], 0)
+        for baseline, wan in ((rows[1], rows[0]), (rows[2], rows[3])):
+            self.assertLess(wan["host_sent_at_ready"], 0.27 * baseline["host_sent_at_ready"])

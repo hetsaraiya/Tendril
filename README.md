@@ -37,6 +37,12 @@ In a [controlled three-network trial](docs/friends.md#time-to-first-token-on-thr
 with SmolLM2, the median wait for first text on new prompt lengths fell
 from 3.38 to 1.36 seconds. Repeated lengths saw little change.
 
+For a pinned public GGUF, members can
+[download their assigned weights directly](docs/friends.md#reduce-the-hosts-upload)
+with `tendril join --invite --prefetch "$model"`. If the host uses
+`--wan`, members can add `--wan` to fetch smaller weights as well.
+This saves host upload but can slow startup on a fast local link.
+
 In a [three-network test](docs/friends.md#a-3156-gb-model-on-three-separate-networks),
 an AWS T4 and Oracle Cloud A10 on Modal joined a Google Cloud L4 on
 Lightning AI to serve **one 31.56 GB Bolt 74B model**. The GPU weight

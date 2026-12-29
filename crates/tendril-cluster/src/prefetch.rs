@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tempfile::NamedTempFile;
 use tendril_core::model::gguf::{self, GgufHeader};
-use tendril_engines::{engines::llamacpp::cacheable_block, hf};
+use tendril_engines::{engines::llamacpp::WeightCache, hf};
 use tokio::sync::mpsc;
 
 /// Tensor requests in flight. Each one uses its own connection and holds at
@@ -27,11 +27,14 @@ const BLOCK: usize = 256 << 10;
 const HEADERS: usize = 4;
 const CHECKS: usize = 3;
 /// Read through and discard this much between two tensors instead of sending
-/// another request. Eligible tensors exceed 10 MiB, so this adds under 10%.
+/// another request. Also cap padding at 10% of the next tensor's size.
 const GAP: u64 = 1 << 20;
 
 #[derive(Clone, Debug)]
-pub struct Source(Vec<String>);
+pub struct Source {
+    urls: Vec<String>,
+    policy: WeightCache,
+}
 
 /// Payload bytes of the requested tensors, independent of HTTP overhead.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -66,7 +69,7 @@ impl FromStr for Source {
         );
         let parts = gguf::part_names(file)?;
         ensure!(parts.len() <= 128, "too many GGUF shards for prefetch");
-        Ok(Self(
+        Ok(Self::new(
             parts
                 .map(|p| format!("https://huggingface.co/{owner}/{repo}/resolve/{revision}/{p}"))
                 .collect(),
@@ -99,10 +102,11 @@ fn assigned<'a>(
     url: &'a str,
     header: &GgufHeader,
     (first, last): (u64, u64),
+    policy: WeightCache,
 ) -> Result<Vec<Span<'a>>> {
     let mut spans = Vec::new();
     for t in &header.tensors {
-        if !cacheable_block(t).is_some_and(|i| (first..last).contains(&i)) {
+        if !policy.block(t).is_some_and(|i| (first..last).contains(&i)) {
             continue;
         }
         let start = header
@@ -127,7 +131,7 @@ fn group(mut spans: Vec<Span<'_>>, limit: u64) -> Vec<Vec<Span<'_>>> {
             let (first, last) = (open[0], open[open.len() - 1]);
             if first.url == s.url
                 && s.start > last.end
-                && s.start - last.end - 1 <= GAP
+                && s.start - last.end - 1 <= GAP.min(s.size() / 10)
                 && s.end - first.start < limit
             {
                 open.push(s);
@@ -146,6 +150,20 @@ fn request_limit(total: u64) -> u64 {
 }
 
 impl Source {
+    fn new(urls: Vec<String>) -> Self {
+        Self {
+            urls,
+            policy: WeightCache::Stock,
+        }
+    }
+
+    /// Select the matching client locally. A coordinator cannot expand
+    /// the set of tensors this member agrees to download.
+    pub fn for_host(mut self, wan: bool) -> Self {
+        self.policy = WeightCache::for_host(wan);
+        self
+    }
+
     /// Verify and populate b13733's RPC cache. The layer interval is
     /// half-open, like the planner's. Budget counts eligible tensor bytes,
     /// excluding request overhead, padding, retries and other cached models.
@@ -184,7 +202,7 @@ impl Source {
         let mut spans = Vec::new();
         let mut total = 0u64;
         let headers: Vec<_> = self
-            .0
+            .urls
             .iter()
             .map(|url| async move { (url, retry(|| hf::gguf_header_with(client, url)).await) })
             .collect();
@@ -192,7 +210,7 @@ impl Source {
         while let Some((url, header)) = headers.next().await {
             let header = header
                 .map_err(|_| anyhow::anyhow!("cannot read the pinned public GGUF header. Check --prefetch or join without it"))?;
-            for span in assigned(url, &header, layers)? {
+            for span in assigned(url, &header, layers, self.policy)? {
                 total = total
                     .checked_add(span.size())
                     .context("invalid prefetch size")?;
@@ -563,9 +581,9 @@ mod tests {
         let source: Source = format!("org/name/sub/main-00001-of-00002.gguf@{REV}")
             .parse()
             .unwrap();
-        assert_eq!(source.0.len(), 2);
+        assert_eq!(source.urls.len(), 2);
         assert_eq!(
-            source.0[1],
+            source.urls[1],
             format!("https://huggingface.co/org/name/resolve/{REV}/sub/main-00002-of-00002.gguf")
         );
         for path in [
@@ -605,15 +623,22 @@ mod tests {
                 tensor("blk.1.ffn_up.weight", limit + 1),
                 tensor("blk.2.ffn_down.weight", limit + 1),
                 tensor("output.weight", limit + 1),
+                tensor("blk.1.small.weight", 1 << 20),
+                tensor("blk.1.proj.weight", (1 << 20) + 1),
             ],
         };
-        let spans = assigned("x", &header, (1, 2)).unwrap();
+        let spans = assigned("x", &header, (1, 2), WeightCache::Stock).unwrap();
         assert_eq!(spans.len(), 1);
         assert_eq!(spans[0].start, 5296);
         assert_eq!(spans[0].end, 5296 + limit);
+        let wan = assigned("x", &header, (1, 2), WeightCache::Wan).unwrap();
+        assert_eq!(
+            wan.iter().map(Span::size).collect::<Vec<_>>(),
+            [limit, limit + 1, (1 << 20) + 1]
+        );
         let mut invalid = header;
         invalid.tensors[1].offset = u64::MAX;
-        assert!(assigned("x", &invalid, (1, 2)).is_err());
+        assert!(assigned("x", &invalid, (1, 2), WeightCache::Stock).is_err());
     }
 
     async fn fixture(body: &'static str) -> String {
@@ -645,18 +670,20 @@ mod tests {
         let spans = vec![
             span("a", 10, 19),
             span("a", 0, 9),
-            span("a", 20 + GAP, 29 + GAP),
-            span("a", 31 + 2 * GAP, 40 + 2 * GAP),
-            span("b", 41 + 2 * GAP, 50 + 2 * GAP),
+            span("a", 20 + GAP, 19 + 11 * GAP),
+            span("a", 21 + 12 * GAP, 20 + 22 * GAP),
+            span("b", 21 + 22 * GAP, 30 + 22 * GAP),
         ];
         assert_eq!(
             ranges(spans, u64::MAX),
             [
-                (0, 29 + GAP, 3),
-                (31 + 2 * GAP, 40 + 2 * GAP, 1),
-                (41 + 2 * GAP, 50 + 2 * GAP, 1),
+                (0, 19 + 11 * GAP, 3),
+                (21 + 12 * GAP, 20 + 22 * GAP, 1),
+                (21 + 22 * GAP, 30 + 22 * GAP, 1),
             ]
         );
+        let small = vec![span("a", 0, 9), span("a", 11, 20), span("a", 23, 32)];
+        assert_eq!(ranges(small, 100), [(0, 20, 2), (23, 32, 1)]);
         // The limit closes groups but never splits a tensor.
         let spans = vec![span("a", 0, 9), span("a", 10, 19), span("a", 20, 99)];
         assert_eq!(ranges(spans, 20), [(0, 19, 2), (20, 99, 1)]);
@@ -770,7 +797,7 @@ mod tests {
             origin::shard(3, 3, size, 100),
         ];
         let origin = Origin::start(model, Link::default()).await;
-        let source = Source(origin.urls());
+        let source = Source::new(origin.urls());
         let client = Client::builder().no_proxy().build()?;
         let tmp = tempfile::tempdir()?;
         let rpc = tmp.path().join("rpc");
@@ -812,10 +839,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wan_downloads_respect_the_member_budget_and_reuse_the_stock_cache() -> Result<()> {
+        let large = 11 << 20;
+        let small = 2 << 20;
+        let origin = Origin::start(
+            vec![
+                origin::shard(0, 1, large, 100),
+                origin::shard(1, 2, small, 100),
+            ],
+            Link::default(),
+        )
+        .await;
+        let stock = Source::new(origin.urls());
+        let wan = stock.clone().for_host(true);
+        let client = Client::builder().no_proxy().build()?;
+        let tmp = tempfile::tempdir()?;
+        let cache = tmp.path();
+        let first = stock.fill(&client, cache, (0, 3), large, |_, _| ()).await?;
+        assert_eq!(first.fetched_bytes, large);
+        assert_eq!(origin.take_ranges().len(), 1);
+        let budget = large + 2 * small;
+        assert!(wan
+            .fill(&client, cache, (0, 3), budget - 1, |_, _| ())
+            .await
+            .is_err());
+        assert!(origin.take_ranges().is_empty());
+        let more = wan.fill(&client, cache, (0, 3), budget, |_, _| ()).await?;
+        assert_eq!(more.reused_bytes, large);
+        assert_eq!(more.fetched_bytes, 2 * small);
+        assert_eq!(origin.take_ranges().len(), 1);
+        check_files(&cache.join("rpc"), origin.tensors());
+        let again = stock.fill(&client, cache, (0, 3), large, |_, _| ()).await?;
+        assert_eq!(again.reused_bytes, large);
+        assert_eq!(again.fetched_bytes, 0);
+        assert!(origin.take_ranges().is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn prefetch_before_join_reuses_only_the_requested_blocks() -> Result<()> {
         let size = 11 << 20;
         let origin = Origin::start(vec![origin::shard(0, 4, size, 100)], Link::default()).await;
-        let source = Source(origin.urls());
+        let source = Source::new(origin.urls());
         let client = Client::builder().no_proxy().build()?;
         let tmp = tempfile::tempdir()?;
         let cache =
@@ -880,7 +945,7 @@ mod tests {
             ..Default::default()
         };
         let origin = Origin::start(vec![origin::shard(0, 4, size, 100)], link).await;
-        let source = Source(origin.urls());
+        let source = Source::new(origin.urls());
         let client = Client::builder().no_proxy().build()?;
         let tmp = tempfile::tempdir()?;
         let rpc = tmp.path().join("rpc");
@@ -947,7 +1012,7 @@ mod tests {
                 .map(|i| origin::shard(i * blocks, blocks, size * MIB, 4096))
                 .collect();
             let origin = Origin::start(model, link).await;
-            let source = Source(origin.urls());
+            let source = Source::new(origin.urls());
             let client = Client::builder().no_proxy().build()?;
             let tmp = tempfile::tempdir()?;
             let bytes = shards * blocks * size * MIB;

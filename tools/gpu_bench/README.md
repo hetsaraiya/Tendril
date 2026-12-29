@@ -19,6 +19,7 @@ These estimates are independent of the GPU measurements.
 ```bash
 cargo build --release --locked --workspace --features tendril-cluster/relay
 python3 tools/gpu_bench/friends_plans.py > /tmp/tendril-friends-plans.jsonl
+python3 tools/gpu_bench/friends_plans.py --wan > /tmp/tendril-friends-plans-wan.jsonl
 export BENCH_BIN="$PWD/target/release"
 ```
 
@@ -95,6 +96,27 @@ three initial answers. Median cold times were 22.35 s with normal warm-up
 and 23.33 s with it disabled. The public CLI keeps the engine default.
 
 ### Member download benchmark
+
+For a controlled image test, use a Linux CPU b13733 release on PATH.
+Build the [WAN libraries](../llama_rpc/README.md#build-and-check) once
+and keep that same host client for both settings. These commands require
+the public pinned model source and create fresh temporary member caches.
+
+```bash
+for mode in --wan-prefetch '' '' --wan-prefetch; do
+    python3 tools/gpu_bench/friends_run.py --bin "$BENCH_BIN" "$vision" --projector "$mm" \
+        --client "$work/compare/wan" --prefetch ${mode:+"$mode"}
+done
+```
+
+The [four local trials](results/friends-cache-wan-cpu.jsonl) used the
+same two host libraries. The host checks weights over 1 MiB in both cases.
+Members fetch only
+weights above 10 MiB by default. With `--wan-prefetch`, each member
+passes `--wan` to `tendril join --prefetch` and fetches weights over
+1 MiB. Compare the host's bytes through readiness, including transport
+overhead. Direct downloads come from the public repository and can take
+longer than a local transfer.
 
 For the [command-line cache test](results/friends-prepare-2026-12-29.jsonl),
 use a new directory. The first command must fail before downloading tensors.

@@ -1,6 +1,11 @@
 diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
 --- a/ggml/src/ggml-rpc/ggml-rpc.cpp
 +++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
+@@ -122,2 +122,2 @@
+-// Try RPC_CMD_SET_TENSOR_HASH first when data size is larger than this threshold
+-const size_t HASH_THRESHOLD = 10 * 1024 * 1024;
++// Keep in sync with Tendril's WAN prefetch policy. The server already accepts these hashes.
++const size_t HASH_THRESHOLD = 1 * 1024 * 1024;
 @@ -669,4 +669,15 @@
      void send_async(enum rpc_cmd cmd, std::shared_ptr<const void> input, size_t input_size, void * output = nullptr, size_t output_size = 0);
 

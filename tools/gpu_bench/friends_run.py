@@ -322,7 +322,8 @@ class Node:
                 region_id=os.environ.get("MODAL_REGION_ID"),
             )
 
-    def start(self, url, auth, invite=None, slots=3, *, vision=False, prefetch=None, case=None):
+    def start(self, url, auth, invite=None, slots=3, *, vision=False, prefetch=None, case=None, wan_prefetch=False):
+        require(not wan_prefetch or self.index and prefetch, "WAN prefetch needs a pinned member source")
         self.pair = slots == 2
         self.case = case
         self.capacity = CAPACITY.get(case)
@@ -334,6 +335,8 @@ class Node:
             args = ["join"]
             if prefetch:
                 args.extend(["--prefetch", prefetch])
+                if wan_prefetch:
+                    args.append("--wan")
         else:
             self.env["TENDRIL_TOKEN"] = self.token
             context = self.capacity["ctx"] if self.capacity else 512
@@ -617,10 +620,13 @@ class Node:
             return [self.ask(i, port=port, vision=bool(projector)) for i in range(3)]
 
 
-def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=False, external=False):
+def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=False, external=False,
+             client=None, wan_prefetch=False):
     """Test the private-relay path locally, with no provider credentials or rental."""
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
         require(not external or not (pair or projector or prefetch), "external rehearsal uses three text clients")
+        require(not wan_prefetch or client and prefetch, "specify --client and --prefetch with --wan-prefetch")
+        require(not client or not pair, "the two-member smoke test overrides the host client")
         source = None
         if prefetch:
             require(projector and w.digest(model) == VISION["files"]["LFM3-VL-2B-Q4_K_M.gguf"]["sha256"],
@@ -637,12 +643,18 @@ def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=
                 root = directory / str(i)
                 root.mkdir()
                 nodes.append(Node(stack, root, i, binary_dir / "tendril", server, False))
+            if client:
+                from friends_wan import loaded_files, select_client
+                selected = select_client(nodes[0], "wan", client)
             invite = nodes[0].start(url, auth, slots=size, vision=bool(projector))
             for node in nodes[1:]:
-                node.start(url, auth, invite, slots=size, vision=bool(projector), prefetch=source)
+                node.start(url, auth, invite, slots=size, vision=bool(projector), prefetch=source,
+                           wan_prefetch=wan_prefetch)
             wait_until(lambda: nodes[0].connected(size), 40, "group incomplete")
-            layout = nodes[0].load(model, 160, projector)
+            layout = nodes[0].load(model, 420 if prefetch else 160, projector)
             sent = sum(m["sent_bytes"] for m in nodes[0].snapshot()["links"])
+            if client:
+                files, _ = loaded_files(nodes[0], selected)
             with ThreadPoolExecutor(size) as threads:
                 if external:
                     from friends_guest import join_round
@@ -660,6 +672,9 @@ def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=
             fetched = sum(m["direct_tensors"] for m in evidence[1:])
             require(not prefetch or fetched > 0, "no tensors fetched directly")
             return {
+                **({"client_files": files, "wan_prefetch": wan_prefetch, "cpu_only": True,
+                    "binary": nodes[0].identity["binary"], "projector_sha256": layout["projector_sha256"],
+                    "context": layout["context"], "prefetch": prefetch} if client else {}),
                 "roles": len(layout["stages"]),
                 "buffers": len(layout["buffers"]),
                 "paths": [m["connection"] for m in evidence[0]["links"]],
@@ -687,7 +702,10 @@ if __name__ == "__main__":
     parser.add_argument("--projector", type=Path)
     parser.add_argument("--pair", action="store_true")
     parser.add_argument("--prefetch", action="store_true", help="fetch member weights directly from public HF")
+    parser.add_argument("--client", type=Path, help="select and verify a built host library pair on Linux")
+    parser.add_argument("--wan-prefetch", action="store_true", help="join with the 1 MiB WAN prefetch policy")
     parser.add_argument("--external", action="store_true", help="one client participates using only member status")
     args = parser.parse_args()
     print(json.dumps(loopback(args.bin.resolve(), args.model.resolve(), Path(shutil.which("llama-server")),
-                              args.projector, pair=args.pair, prefetch=args.prefetch, external=args.external)))
+                              args.projector, pair=args.pair, prefetch=args.prefetch, external=args.external,
+                              client=args.client, wan_prefetch=args.wan_prefetch)))

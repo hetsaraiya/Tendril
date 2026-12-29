@@ -153,6 +153,28 @@ mod cli_tests {
     }
 
     #[test]
+    fn members_can_opt_into_the_wan_cache_only_with_a_pinned_source() {
+        let source = "org/name/model.gguf@1234567890123456789012345678901234567890";
+        for args in [
+            vec!["plan", "model.gguf", "--friends", "--wan"],
+            vec!["join", "--invite", "--wan", "--prefetch", source],
+            vec![
+                "prefetch",
+                "--wan",
+                source,
+                "--layers",
+                "0-40",
+                "--max-cache",
+                "13GiB",
+            ],
+        ] {
+            Cli::try_parse_from(std::iter::once("tendril").chain(args)).unwrap();
+        }
+        assert!(Cli::try_parse_from(["tendril", "plan", "model.gguf", "--wan"]).is_err());
+        assert!(Cli::try_parse_from(["tendril", "join", "--wan", "--prefetch", source]).is_err());
+    }
+
+    #[test]
     fn shared_defaults_do_not_change_ordinary_plans_or_lan_bindings() {
         for shared in [false, true] {
             let mut args = vec!["tendril", "plan", "model.gguf"];

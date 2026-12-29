@@ -8,7 +8,7 @@ use tendril_core::{
     Bytes,
 };
 use tendril_engines::{
-    engines::llamacpp::{cacheable_bytes, LlamaCpp},
+    engines::llamacpp::{LlamaCpp, WeightCache},
     Engine, ModelRequest,
 };
 
@@ -60,11 +60,13 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         .filter(|s| s.node != 0)
         .map(|s| s.memory.weights)
         .sum();
+    let policy = WeightCache::for_host(a.wan);
+    let wan = if a.wan { " --wan" } else { "" };
     let eligible = |s: &Share| {
         if s.node == 0 {
             Bytes::ZERO
         } else {
-            Bytes(cacheable_bytes(&resolved, s.layers)).min(s.memory.weights)
+            Bytes(policy.bytes(&resolved, s.layers)).min(s.memory.weights)
         }
     };
     let prefetch: Bytes = shares.iter().map(eligible).sum();
@@ -85,7 +87,7 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         let result = serde_json::json!({
             "model": resolved.id, "layers": spec.num_layers, "weight_bytes": spec.bytes.total(),
             "context": context, "concurrency": slots, "projector_bytes": projector,
-            "remote_weight_bytes": transfer, "prefetch_eligible_bytes": prefetch,
+            "remote_weight_bytes": transfer, "prefetch_eligible_bytes": prefetch, "wan": a.wan,
             "fits": fits, "stages": stages, "hint": hint,
         });
         println!("{}", serde_json::to_string_pretty(&result)?);
@@ -122,7 +124,7 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
                     "    To prepare {bytes} before joining, use a pinned public GGUF on this member"
                 );
                 println!(
-                    "    tendril prefetch \"$model\" --layers {lo}-{} --max-cache {}B",
+                    "    tendril prefetch{wan} \"$model\" --layers {lo}-{} --max-cache {}B",
                     hi - 1,
                     bytes.0
                 );
@@ -135,9 +137,15 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
     if let Some(hint) = hint {
         println!("No fit. {hint}");
     } else {
-        println!("Estimated fit. The first load sends about {transfer} of weights to friends.");
+        println!("Estimated fit. Friends hold {transfer} of weights in total.");
         if prefetch > Bytes::ZERO {
-            println!("Up to {prefetch} may be fetched directly by members using --prefetch with the same pinned public GGUF.");
+            println!("Members can fetch up to {prefetch} directly with tendril join --invite{wan} --prefetch \"$model\".");
+            println!(
+                "With all eligible weights cached, about {} remains for the host to send, plus overhead.",
+                transfer - prefetch
+            );
+        } else {
+            println!("The host sends these weights to members on the first load.");
         }
     }
     println!("The live group checks each machine's available memory before loading.");

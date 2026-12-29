@@ -124,6 +124,9 @@ pub struct JoinArgs {
     /// Fetch your assigned large weights directly from a pinned public HF file (org/repo/file.gguf@commit).
     #[arg(long, requires = "invitation", value_name = "PUBLIC_GGUF")]
     pub prefetch: Option<tendril_cluster::prefetch::Source>,
+    /// Include smaller weights when the host uses --wan. No worker build is needed.
+    #[arg(long, requires = "prefetch")]
+    pub wan: bool,
     /// Keep a private identity for this invitation and name so the host can
     /// recognize you after restarting join. Use on both the first and later joins.
     #[arg(long, requires_all = ["invitation", "name"])]

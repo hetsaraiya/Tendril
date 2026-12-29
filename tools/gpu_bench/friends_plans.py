@@ -19,7 +19,7 @@ def cases():
     yield "nemochonk", "friends-spark", False
 
 
-def preview(binary, name, cluster, text_only):
+def preview(binary, name, cluster, text_only, *, wan=False):
     spec = MODELS[name]
     part = min(f for f in spec["files"] if not f.startswith("mmproj"))
     source = f"{spec['repo']}/{part}@{spec['revision']}"
@@ -27,6 +27,8 @@ def preview(binary, name, cluster, text_only):
     cmd = [binary, "plan", "--friends", "--cluster", config, source, "--json"]
     if text_only:
         cmd.append("--text-only")
+    if wan:
+        cmd.append("--wan")
     env = {k: v for k, v in os.environ.items() if k not in {"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}}
     data = subprocess.check_output(cmd, env=env, cwd=REPO, text=True, timeout=180)
     return {"estimate": True, "case": name, "cluster": config, "text_only": text_only,
@@ -36,6 +38,8 @@ def preview(binary, name, cluster, text_only):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=REPO / "target/release/tendril")
+    parser.add_argument("--wan", action="store_true", help="estimate direct downloads for the WAN client")
     args = parser.parse_args()
     for case in cases():
-        print(json.dumps(preview(args.bin.resolve(strict=True), *case), separators=(",", ":")), flush=True)
+        data = preview(args.bin.resolve(strict=True), *case, wan=args.wan)
+        print(json.dumps(data, separators=(",", ":")), flush=True)

@@ -20,6 +20,9 @@ pub struct PlanArgs {
     /// Use the friends-mode GGUF planner. The first machine hosts the group.
     #[arg(long, conflicts_with_all=["goal", "prompt", "safety", "link"])]
     pub friends: bool,
+    /// Estimate direct member downloads for a host using serve --friends --wan.
+    #[arg(long, requires = "friends")]
+    pub wan: bool,
     /// Skip the GGUF's optional vision projector to save memory.
     #[arg(long, requires = "friends")]
     pub text_only: bool,

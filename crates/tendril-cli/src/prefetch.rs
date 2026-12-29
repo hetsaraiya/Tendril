@@ -18,6 +18,9 @@ pub struct Args {
     /// Maximum tensor bytes for this range, e.g. 13GiB. Excludes transfer overhead.
     #[arg(long, value_name = "SIZE", value_parser = limit)]
     pub max_cache: Bytes,
+    /// Include smaller weights for a group using serve --friends --wan.
+    #[arg(long)]
+    pub wan: bool,
     /// Print cached, verified and fetched tensor bytes as JSON.
     #[arg(long)]
     pub json: bool,
@@ -47,7 +50,7 @@ pub fn run(a: Args) -> Result<()> {
             eprintln!("Cached or verified {} of {}", Bytes(done), Bytes(total));
         }
     };
-    let stats = tokio::runtime::Runtime::new()?.block_on(a.model.prime(
+    let stats = tokio::runtime::Runtime::new()?.block_on(a.model.for_host(a.wan).prime(
         &cache,
         a.layers,
         a.max_cache.0,
@@ -59,9 +62,10 @@ pub fn run(a: Args) -> Result<()> {
         println!("No eligible tensors in this range. Check the block numbers. Small tensors come from the host.");
     } else {
         println!(
-            "Ready · {} reused · {} fetched · use join --prefetch with the same pinned model",
+            "Ready · {} reused · {} fetched · use join{} --prefetch with the same pinned model",
             Bytes(stats.reused_bytes),
-            Bytes(stats.fetched_bytes)
+            Bytes(stats.fetched_bytes),
+            if a.wan { " --wan" } else { "" }
         );
     }
     Ok(())

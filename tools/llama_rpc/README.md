@@ -92,7 +92,18 @@ production workloads remain untested.
 
 The [second patch](ggml-rpc-b13733-wan.patch) applies on top of the first.
 It changes the client only. Peers keep the stock b13733 server, and the wire
-protocol stays the same. It removes three sources of waiting.
+protocol stays the same.
+
+The client asks for cached weights above 1 MiB, down from 10 MiB.
+The existing server already handles these lookups. Only weight buffers
+qualify. Live activations and the KV cache remain outside the disk cache.
+Use [member prefetch](../../docs/friends.md#reduce-the-hosts-upload) with
+`--wan` to prepare the smaller tensors. Each extra lookup can add a round
+trip on a miss. The earlier GPU latency trials used the original 10 MiB
+threshold. SmolLM2-135M Q4_K_M had no eligible block tensors under either
+threshold.
+
+Three further changes address latency during inference.
 
 1. **Questions about each new batch size.** For every tensor layout that it has
    not seen, the client asks each peer whether it supports the operation and how

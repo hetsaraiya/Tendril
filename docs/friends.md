@@ -72,7 +72,8 @@ Extra requests can queue. The host can start without a model and run
 On the **host only**, you can try a client that batches requests for
 information about each new prompt shape. This helps most when round trips
 are slow. See the [measured benefit and limits](#time-to-first-token-on-three-networks).
-Leave the other machines on the usual `tendril setup` and `tendril join` commands.
+Members keep the usual `tendril setup`. They can also
+[fetch smaller weights](#reduce-the-hosts-upload) when joining.
 
 Use the same model and memory limits as above. Building requires Git,
 Bash, CMake, Ninja, tar, patch and a C++17 compiler. Set
@@ -165,20 +166,37 @@ model=unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B
 tendril join --invite --name east --max-memory 16GiB --prefetch "$model"
 ```
 
+The stock host checks its members' caches for weights over 10 MiB.
+The optional WAN host checks weights over 1 MiB. For that host, add
+`--wan` to the plan and to each member's direct download commands.
+Workers still use the stock RPC server. For example, on the first member
+in the Bolt group, use the following.
+
+```bash
+tendril join --invite --wan --name east --max-memory 14221MiB --prefetch "$model"
+```
+
+Each member chooses this option independently. Omitting it leaves
+smaller weights for the host to send on a cache miss. Selecting it with
+a stock host downloads extra weights that the host will send again.
+The WAN client can also add round trips on an empty member cache.
+
 The worker reads up to four shard headers at once, then fetches up to
-six ranges at once for tensors over 10 MiB in its assigned blocks. Nearby
-tensors share a request. This can download and discard up to 1 MiB
-between them. If a transfer breaks, the worker resumes at the first
-unfinished tensor. It uses the standard
-llama.cpp b13733 cache. A SHA-256 receipt verifies the local copy before
+six ranges at once within its assigned blocks. Nearby tensors share a
+request. Skipped data between tensors is limited to 1 MiB or 10% of the
+next tensor, whichever is smaller. If a transfer breaks, the worker
+resumes at the first unfinished tensor. It uses the standard llama.cpp
+b13733 cache. A SHA-256 receipt verifies the local copy before
 reuse. The first download trusts HTTPS and the selected public revision.
 No Hugging Face token is sent. Smaller tensors, other cache misses and
 inference traffic still cross the group link. Each member needs internet
 access and disk space for the cached tensors. If the source does not
 support ranges, rejoin without `--prefetch` and reload on the host.
 
-The eligibility estimate for text-only Bolt is 24.82 GB of the 25.34 GB
-assigned to the two workers. Transfer overhead and actual cache hits
+For the text-only Bolt example with 41 and 36 remote blocks, members
+can fetch 24.82 GB of the 25.34 GB with the stock client or 25.32 GB
+with the WAN client. The [WAN header estimates](../tools/gpu_bench/results/friends-plans-wan.jsonl)
+leave 21.72 MB of weights for the host to send. Transfer overhead and actual cache hits
 determine the real saving. Direct downloads can take longer on fast local
 links and for models with few eligible tensors, so each member opts in.
 
@@ -203,6 +221,10 @@ Keep the same `TENDRIL_CACHE` setting for both commands. When the live
 plan changes, Tendril can reuse overlapping blocks. It fetches any
 missing eligible weights for the actual range. Previously cached
 blocks remain available on disk.
+
+When the host uses `--wan`, include it on `plan --friends`, `prefetch`
+and `join --prefetch`. The larger eligible set may need a larger budget.
+Use the byte limit printed by the matching plan.
 
 `--max-cache` limits the total eligible tensor bytes for the requested
 range, including cache hits. It excludes headers, retries, gaps between
@@ -241,7 +263,7 @@ tendril join --invite --resume --name west --max-memory 14221MiB --prefetch "$mo
 Each person can now use `tendril chat` in a second terminal once
 `tendril status` shows the model is ready. For the optional faster
 client, follow [the host installation steps](#reduce-the-wait-for-a-new-prompt)
-and add `--wan` to the host command.
+and add `--wan` to the host and each participating member's prefetch commands.
 
 ## Network options
 
@@ -495,6 +517,17 @@ The host sent **507.0 MB** through readiness, down from **598.9 MB**
 also reduced host bytes but added 31 seconds to startup. These
 measurements count host traffic only. Every worker still has to download
 its weights from somewhere.
+
+In a [four-run local test](../tools/gpu_bench/results/friends-cache-wan-cpu.jsonl)
+we kept the same WAN client, LFM3-VL model, F16 projector, 1/12/11
+block split and three 512-token slots. We changed only which weights
+members downloaded directly. With the 1 MiB threshold, the two members
+fetched 115 tensors instead of 11. **Median host upload fell 74.2%**,
+from 939.95 MB to 242.69 MB through readiness. All 12 image answers
+matched and the final cache sizes were identical. Median loading took
+95.73 s with the smaller threshold and 62.37 s with the default.
+This test used one Linux CPU machine and fresh caches. Use the smaller
+threshold when host upload is scarce, or prepare the weights in advance.
 
 The [Granite 4.2 3B run](../tools/gpu_bench/results/friends-granite-2026-12-29.json)
 limited the T4 to 2 GiB and the L4 and A10 to 1,675 MiB each. This put
