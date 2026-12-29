@@ -1,0 +1,178 @@
+{
+  "llama": {
+    "tag": "b13733",
+    "commit": "fa786e7e98e32a671afe3bdae7fefb98f21f2d8c",
+    "files": {
+      "cudart-llama-b13733-bin-ubuntu-cuda-12.8-x64.tar.gz": {
+        "sha256": "8149bea5c8a85604f4eb77ff71c3afdca4bf19a788752720bf1722782467c255",
+        "bytes": 594373580
+      },
+      "llama-b13733-bin-ubuntu-cuda-12.8-x64.tar.gz": {
+        "sha256": "ccebdd36df9ed0b3c951e952474daa7aadeeba719cc0a0adddbddec388febb65",
+        "bytes": 245098665
+      },
+      "llama-b13733-bin-ubuntu-x64.tar.gz": {
+        "sha256": "c802158d8e14a35c5ea9283627ffef40bcbcb52e5bb67a0584050f3eaa81877e",
+        "bytes": 24844284
+      }
+    }
+  },
+  "models": {
+    "liquid": {
+      "repo": "LiquidAI/LFM3-1.7B-GGUF",
+      "revision": "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+      "files": {
+        "LFM3-1.7B-Q4_K_M.gguf": {
+          "bytes": 1099627808,
+          "sha256": "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4"
+        }
+      }
+    },
+    "vision": {
+      "repo": "LiquidAI/LFM3-VL-2B-GGUF",
+      "revision": "1add221a5ea6c047fcf1eaaf2d247939d7cf8849",
+      "files": {
+        "LFM3-VL-2B-Q4_K_M.gguf": {
+          "bytes": 1099627808,
+          "sha256": "56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb"
+        },
+        "mmproj-LFM3-VL-2B-F16.gguf": {
+          "bytes": 378996032,
+          "sha256": "1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e"
+        }
+      }
+    },
+    "granite": {
+      "repo": "lmstudio-community/granite-4.2-3b-GGUF",
+      "revision": "97367efee19ac11999c59d2eea65e261b482dfcf",
+      "files": {
+        "granite-4.2-3b-Q4_K_M.gguf": {
+          "bytes": 2244011552,
+          "sha256": "8312acc94ac25b150fc65c3677967a37561f3cf4f59b0bb592eba4456318c1ed"
+        }
+      }
+    },
+    "bolt": {
+      "repo": "unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF",
+      "revision": "b738967d6da3441a7d1c71fcec15e49e32e16ecd",
+      "files": {
+        "NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf": {
+          "bytes": 5060482240,
+          "sha256": "84ff34f5834b929043f5ae74799e8d562d4056998f6a5923ceb44831e8ad84d6"
+        },
+        "mmproj-Q8_0.gguf": {
+          "bytes": 559875776,
+          "sha256": "6e0602540b342560e0ec62b182e8ea3bf54cc8e352b5e912f20cbb7a847cf23d"
+        }
+      }
+    },
+    "qwen4": {
+      "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+      "revision": "3491e7cd686ae33d406931faf76db98fc6cb9c06",
+      "files": {
+        "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf": {
+          "bytes": 10948032,
+          "sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"
+        },
+        "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf": {
+          "bytes": 27989660224,
+          "sha256": "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"
+        },
+        "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf": {
+          "bytes": 4897230240,
+          "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
+        },
+        "mmproj-Qwen4-35B-A3B-Q8_0.gguf": {
+          "bytes": 614194208,
+          "sha256": "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491"
+        }
+      }
+    },
+    "glimmer": {
+      "repo": "ggml-org/Muse-Glimmer-1.5-30B-GGUF",
+      "revision": "4d7120d7c9272fb8b6a99856c30d1a551dcbc2aa",
+      "files": {
+        "Muse-Glimmer-1.5-30B-Q4_K_M.gguf": {
+          "bytes": 19246235712,
+          "sha256": "46f1b94507d91fe7ffe943504e99e6c82dd763ba7cb380de85d9f6cbca16719a"
+        },
+        "mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf": {
+          "bytes": 2055298080,
+          "sha256": "c4710bf65bd1434e801932207a8912944b0b00153c748949fd76b266f7e5eb48"
+        }
+      }
+    },
+    "bolt74": {
+      "repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF",
+      "revision": "e0fecb69cb3e5e4c5e8a056fa2aec98c78e91246",
+      "files": {
+        "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf": {
+          "bytes": 22018326528,
+          "sha256": "91d63363e782c8a3d5f4be42816eba8e0d42dd2530bd07a7d0d2dc440599af75"
+        },
+        "mmproj-NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf": {
+          "bytes": 1733692736,
+          "sha256": "0ee891eadc7bf0cae6289b249c74eb1ef420534351f6ef8b64d49f0ca6a926b0"
+        }
+      }
+    },
+    "nemochonk": {
+      "repo": "ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+      "revision": "f3fb9c7ea5b4f026692ac12c81666e7692a6ed2b",
+      "files": {
+        "NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf": {
+          "bytes": 53382640032,
+          "sha256": "ddd9c24d20d8d7b0d7c0a0f20a57f547eb09296ad45817645e0c3a2baa1d6347"
+        },
+        "mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf": {
+          "bytes": 1827190752,
+          "sha256": "8684b6ce25ab0206fb4fdcf61d491ad9ae9d685c5f0282b580aee67778061345"
+        }
+      }
+    },
+    "bolt74_iq3": {
+      "repo": "unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF",
+      "revision": "34841e360524d421c564cc3ed247aa04a865473b",
+      "files": {
+        "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf": {
+          "bytes": 31561116672,
+          "sha256": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5"
+        },
+        "mmproj-BF16.gguf": {
+          "bytes": 1733692672,
+          "sha256": "acad03175d80ce7caea6854795e9ecc978e86d4b4caae0125efba5f970216f4f"
+        }
+      }
+    }
+  },
+  "drafts": {
+    "qwen4": {
+      "model": "qwen4",
+      "type": "mtp",
+      "variants": {"mtp1": 1, "mtp3": 3},
+      "file": "mtp-Qwen4-35B-A3B-Q4_0.gguf",
+      "bytes": 1087188640,
+      "sha256": "a0ffbc982c16e9a51d47a1cd71259ee1aef68bcf37f1435b1d6df23949e2ae57"
+    },
+    "dflash2": {
+      "model": "liquid",
+      "type": "dflash2",
+      "variants": {"dflash2": 15},
+      "repo": "LiquidAI/LFM3-1.7B-DFlash2-GGUF",
+      "revision": "d061c25fbbc1c516a1e0ff077e0195bf860d2277",
+      "file": "LFM3-1.7B-DFlash2-Q4_K_M.gguf",
+      "bytes": 206208736,
+      "sha256": "1cc8d1243dbf03d7c3e11e29293f809db664dc3f54724a3561e2c30373569204"
+    },
+    "dspark": {
+      "model": "liquid",
+      "type": "dspark",
+      "variants": {"dspark": 9},
+      "repo": "LiquidAI/LFM3-1.7B-DSpark-GGUF",
+      "revision": "b97c93b75ee67b3dc0d59aa81f30026581e99475",
+      "file": "LFM3-1.7B-DSpark-Q4_K_M.gguf",
+      "bytes": 199691040,
+      "sha256": "5b887423ddd984e129b47cd652558bbdd71907eea54452ee4d6bb25287177f18"
+    }
+  }
+}

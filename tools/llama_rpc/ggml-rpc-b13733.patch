@@ -1,0 +1,45 @@
+diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
+index 3b110be..6520b29 100644
+--- a/ggml/src/ggml-rpc/ggml-rpc.cpp
++++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
+@@ -1110,4 +1110,33 @@ static void ggml_backend_rpc_buffer_get_tensor(ggml_backend_buffer_t buffer, con
+ }
+
++// A checkpoint can mix many tensors with hundreds of regularly spaced rows
++// from the same transposed V cache. Fold each such run into a single existing
++// GET_TENSOR_2D request, without changing the order or contents of the writes.
++static void ggml_backend_rpc_buffer_get_tensor_n(ggml_backend_buffer_t, const ggml_tensor * const * tensors,
++        void * const * data, const size_t * offsets, const size_t * sizes, size_t n_tensors) {
++    // Bound the packed response allocated by the RPC server.
++    constexpr size_t max_batch_bytes = 4 * 1024 * 1024;
++    for (size_t i = 0; i < n_tensors; ) {
++        const size_t width = sizes[i];
++        size_t stride = 0;
++        size_t end = i + 1;
++        while (width && end < n_tensors && end - i < max_batch_bytes / width &&
++               tensors[end] == tensors[i] && sizes[end] == width &&
++               static_cast<char *>(data[end - 1]) + width == data[end] &&
++               offsets[end] > offsets[end - 1]) {
++            const size_t step = offsets[end] - offsets[end - 1];
++            if (step < width || (stride && step != stride)) {
++                break;
++            }
++            stride = step;
++            ++end;
++        }
++        // The public helper resolves each tensor's buffer, including views.
++        // A singleton uses the normal scalar path.
++        ggml_backend_tensor_get_2d(tensors[i], data[i], offsets[i], width, end - i, stride, width);
++        i = end;
++    }
++}
++
+ static bool ggml_backend_rpc_buffer_cpy_tensor(ggml_backend_buffer_t buffer, const ggml_tensor * src, ggml_tensor * dst) {
+     if (ggml_backend_buffer_is_rpc(src->buffer)) {
+@@ -1147,5 +1176,5 @@ static ggml_backend_buffer_i ggml_backend_rpc_buffer_interface = {
+     /* .reset           = */ NULL,
+     /* .set_tensor_n    = */ NULL,
+-    /* .get_tensor_n    = */ NULL,
++    /* .get_tensor_n    = */ ggml_backend_rpc_buffer_get_tensor_n,
+     /* .cpy_tensor_n    = */ NULL,
+ };
