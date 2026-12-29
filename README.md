@@ -31,6 +31,12 @@ For a text chat without a vision projector, add `--text-only` to both
 Tendril checks free memory, context, temporary buffers and a margin before
 starting. On Apple Silicon, set a single budget for unified memory.
 
+For slow network links, the host can opt into [the WAN client](docs/friends.md#reduce-the-wait-for-a-new-prompt)
+with `tendril setup --wan` and `tendril serve --friends 3 --wan …`.
+In a [controlled three-network trial](docs/friends.md#time-to-first-token-on-three-networks)
+with SmolLM2, the median wait for first text on new prompt lengths fell
+from 3.38 to 1.36 seconds. Repeated lengths saw little change.
+
 In a [three-network test](docs/friends.md#a-3156-gb-model-on-three-separate-networks),
 a T4, L4 and A10 served **one 31.56 GB Bolt 74B model**. The GPU weight
 buffers exceeded the memory of the largest card. All three local clients

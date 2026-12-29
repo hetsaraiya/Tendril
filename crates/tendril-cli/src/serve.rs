@@ -22,6 +22,9 @@ pub struct ServeArgs {
     /// Share one GGUF with this many people INCLUDING you (2–8). Local chat on every machine.
     #[arg(long, value_name="PEOPLE", conflicts_with_all=["no_local", "replicas", "cluster_bind", "cluster_port", "tunnel_port", "trusted_network"])]
     pub friends: Option<usize>,
+    /// Use the experimental low-latency RPC client installed by tendril setup --wan.
+    #[arg(long, requires = "friends")]
+    pub wan: bool,
     /// Skip discovery and use this reachable UDP interface, e.g. a VPN IP:7421.
     #[arg(
         long,

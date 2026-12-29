@@ -45,9 +45,19 @@ fn read_invite(path: Option<&Path>) -> Result<Invite> {
     Invite::parse(&input)
 }
 
-fn runtime() -> Result<tokio::runtime::Runtime> {
+fn runtime(wan: bool) -> Result<tokio::runtime::Runtime> {
     // Set the executable overrides in this CLI process only, before creating
     // any runtime threads. They apply to detection and launching alike.
+    if wan {
+        let key = tendril_engines::detect::env_name("llama-server");
+        ensure!(
+            std::env::var_os(&key).is_none(),
+            "unset {key} before selecting --wan"
+        );
+        let server = crate::setup::wan::server()?;
+        println!("Using the experimental WAN client at {}", server.display());
+        std::env::set_var(key, server);
+    }
     if let Some(dir) = tendril_engines::engines::llamacpp::friends_directory() {
         if dir.is_dir() {
             for name in ["llama-server", "ggml-rpc-server"] {
@@ -95,7 +105,7 @@ pub(super) fn serve(
         .name
         .clone()
         .unwrap_or_else(|| tendril_cluster::machine::this_machine(None, None).name);
-    runtime()?.block_on(async move {
+    runtime(a.wan)?.block_on(async move {
         let pool = Pool::start_friends(PoolOptions {
             name: name.clone(), token: token.clone(), control_port: 0,
             default_context: context.max(512), default_concurrency: concurrency,
@@ -198,7 +208,7 @@ pub(super) fn join(a: JoinArgs, max_memory: Option<Bytes>) -> Result<()> {
         max_memory,
         local: false,
     };
-    runtime()?.block_on(async move {
+    runtime(false)?.block_on(async move {
         let member = if a.resume {
             let name = opts.name.as_deref().context("--resume requires --name")?;
             Member::bind_resumable(invite, a.relay.as_deref(), a.port, name).await?

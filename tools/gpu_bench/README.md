@@ -55,6 +55,19 @@ python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$smol" \
   --delay-ms 1 --measure-server "$(command -v llama-server)" --auto-recover
 ```
 
+To check the actual optional installation, use a Linux CPU machine
+and keep the same per-user data directory between the two commands.
+This checks which libraries the serving process mapped, sends two
+rounds of simultaneous questions and verifies the same client and
+answers after a worker restarts.
+
+```bash
+unset TENDRIL_LLAMA_SERVER TENDRIL_GGML_RPC_SERVER
+"$BENCH_BIN/tendril" setup --wan
+python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$smol" \
+  --delay-ms 25 --installed-wan --auto-recover
+```
+
 The [recovery checks](results/friends-recovery-2026-12-29.jsonl)
 stop one member, require HTTP 503 while it is away, then restart its
 join process. For the manual control use `--recover` in place of

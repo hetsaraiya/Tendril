@@ -48,7 +48,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Install and verify the per-user llama.cpp build for friends mode.
-    Setup,
+    Setup(setup::Args),
     /// Cache large tensors for a friend's planned blocks before joining.
     Prefetch(prefetch::Args),
     /// Inference engines: which this machine has, and how to install the others.
@@ -99,7 +99,7 @@ fn main() {
             .try_init();
     }
     let r = match cli.cmd {
-        Cmd::Setup => setup::run(),
+        Cmd::Setup(a) => setup::run(a),
         Cmd::Prefetch(a) => prefetch::run(a),
         Cmd::Engines(a) => engines::run(a),
         Cmd::Serve(a) => serve::serve(a),
@@ -130,6 +130,27 @@ fn main() {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[test]
+    fn wan_compilation_and_host_selection_are_independent_opt_ins() {
+        let Cmd::Setup(s) = Cli::try_parse_from(["tendril", "setup"]).unwrap().cmd else {
+            unreachable!()
+        };
+        assert!(!s.wan);
+        assert!(Cli::try_parse_from(["tendril", "setup", "--llama-source", "src"]).is_err());
+        assert!(
+            Cli::try_parse_from(["tendril", "setup", "--wan", "--llama-source", "src"]).is_ok()
+        );
+        assert!(Cli::try_parse_from(["tendril", "serve", "--wan"]).is_err());
+        assert!(Cli::try_parse_from(["tendril", "join", "--invite", "--wan"]).is_err());
+        let Cmd::Serve(s) = Cli::try_parse_from(["tendril", "serve", "--friends", "3", "--wan"])
+            .unwrap()
+            .cmd
+        else {
+            unreachable!()
+        };
+        assert!(s.wan);
+    }
 
     #[test]
     fn shared_defaults_do_not_change_ordinary_plans_or_lan_bindings() {

@@ -8,6 +8,18 @@ use std::process::Command;
 use tendril_engines::engines::llamacpp;
 use tendril_engines::HostFacts;
 
+pub(crate) mod wan;
+
+#[derive(clap::Args)]
+pub struct Args {
+    /// Also build an isolated, experimental RPC client for the friends host.
+    #[arg(long)]
+    pub wan: bool,
+    /// Use an existing llama.cpp Git repository containing b13733 instead of cloning it.
+    #[arg(long, value_name = "PATH", requires = "wan")]
+    pub llama_source: Option<std::path::PathBuf>,
+}
+
 struct Package {
     name: &'static str,
     sha256: &'static str,
@@ -101,8 +113,17 @@ fn download(dir: &Path, staging: &Path, p: &Package) -> Result<()> {
 }
 
 fn verify(dir: &Path, host: &HostFacts) -> Result<()> {
-    let probe = |name: &str, arg: &str| -> Result<String> {
-        let output = Command::new(dir.join(name))
+    verify_programs(
+        &dir.join("llama-server"),
+        &dir.join("ggml-rpc-server"),
+        host,
+    )
+}
+
+fn verify_programs(server: &Path, rpc: &Path, host: &HostFacts) -> Result<()> {
+    let probe = |path: &Path, arg: &str| -> Result<String> {
+        let name = path.display();
+        let output = Command::new(path)
             .arg(arg)
             .output()
             .with_context(|| format!("checking {name}"))?;
@@ -112,11 +133,10 @@ fn verify(dir: &Path, host: &HostFacts) -> Result<()> {
         Ok(info)
     };
     ensure!(
-        probe("llama-server", "--help")?.contains("--rpc ")
-            && probe("ggml-rpc-server", "--help")?.contains("--cache"),
+        probe(server, "--help")?.contains("--rpc ") && probe(rpc, "--help")?.contains("--cache"),
         "engine lacks RPC support"
     );
-    let devices = probe("llama-server", "--list-devices")?;
+    let devices = probe(server, "--list-devices")?;
     if host.nvidia_gpus > 0 {
         ensure!(
             devices.contains("CUDA0:"),
@@ -133,7 +153,7 @@ fn verify(dir: &Path, host: &HostFacts) -> Result<()> {
     Ok(())
 }
 
-pub fn run() -> Result<()> {
+pub fn run(args: Args) -> Result<()> {
     let host = HostFacts::this_machine();
     let files = packages(&host)?;
     let dest = llamacpp::friends_directory().context("no per-user data directory")?;
@@ -157,6 +177,9 @@ pub fn run() -> Result<()> {
         "Friends mode is ready · llama.cpp b13733 · {}",
         dest.display()
     );
+    if args.wan {
+        wan::install(&dest, &host, args.llama_source.as_deref())?;
+    }
     Ok(())
 }
 

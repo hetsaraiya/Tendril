@@ -105,6 +105,29 @@ def ready(processes, ns, deadline, *, recovering=False):
     raise TimeoutError("group did not become ready")
 
 
+def installed_client(parent):
+    """Verify the serving process, including which library won the loader search."""
+    children = {int(p) for path in Path(f"/proc/{parent.pid}/task").glob("*/children")
+                for p in path.read_text().split()}
+    servers = []
+    for pid in children:
+        proc = Path("/proc") / str(pid)
+        try:
+            exe = (proc / "exe").resolve(strict=True)
+        except FileNotFoundError:
+            continue
+        if exe.name == "llama-server":
+            servers.append((proc, exe))
+    if len(servers) != 1:
+        raise RuntimeError("expected one local llama-server")
+    proc, exe = servers[0]
+    mappings = {line.split(maxsplit=5)[-1] for line in (proc / "maps").read_text().splitlines()}
+    paths = [exe.parent / n for n in ("libggml-rpc.so", "libllama.so.1")]
+    if not exe.parent.name.startswith("llama-b13733-wan-") or not all(str(p) in mappings for p in paths):
+        raise RuntimeError("wrong WAN libraries")
+    return {p.name: digest(p) for p in [exe, *paths]}
+
+
 def run(args, root, stack):
     # Only execute router commands in the new, disposable user and network namespaces.
     own = os.stat("/proc/self/ns/net").st_ino
@@ -125,6 +148,7 @@ def run(args, root, stack):
     invite = root / "invitation"
     token = secrets.token_hex(32)
     processes = []
+    measure = args.measure_server or args.installed_wan
 
     def start(i):
         env = {
@@ -152,6 +176,8 @@ def run(args, root, stack):
                 str(args.model),
             ]
             env["TENDRIL_TOKEN"] = token
+            if args.installed_wan:
+                opts.append("--wan")
             if args.text_only:
                 opts.append("--text-only")
             if args.auto_recover:
@@ -202,14 +228,14 @@ def run(args, root, stack):
 
     def chat(item):
         i, namespace = item
-        prompt = PROMPTS[i][0] if args.measure_server else f"Count from {i} to {i + 3}."
+        prompt = PROMPTS[i][0] if measure else f"Count from {i} to {i + 3}."
         code, result = request(
             namespace,
             "/v1/chat/completions",
             {
                 "model": model["name"],
                 "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 10 if args.measure_server else 8,
+                "max_tokens": 10 if measure else 8,
                 "temperature": 0,
                 "seed": 17,
                 "cache_prompt": False,
@@ -217,7 +243,7 @@ def run(args, root, stack):
             },
         )
         assert code == 200 and result["choices"], result
-        if args.measure_server:
+        if measure:
             text = result["choices"][0]["message"]["content"]
             assert correct(text, i, False), (i, text)
             answers[i] = text
@@ -228,7 +254,7 @@ def run(args, root, stack):
     with concurrent.futures.ThreadPoolExecutor(3) as workers:
         counts = list(workers.map(chat, enumerate(ns)))
         completed = time.monotonic()
-        if args.measure_server:
+        if measure:
             first = answers.copy()
             warm_counts = list(workers.map(chat, enumerate(ns)))
             finished = time.monotonic()
@@ -240,6 +266,8 @@ def run(args, root, stack):
                 "warm_s": round(finished - completed, 4), "answers": answers,
                 "first_load_bytes_sent": [m["sent_bytes"] for m in state["machines"] if not m["local"]],
             }
+            if args.installed_wan:
+                timing["wan_files"] = installed_client(processes[0])
     assert min(counts) > 0
     check_networks()
     visual = []
@@ -299,6 +327,8 @@ def run(args, root, stack):
         with concurrent.futures.ThreadPoolExecutor(3) as workers:
             after = list(workers.map(chat, enumerate(ns)))
         assert min(after) > 0 and answers == before
+        if args.installed_wan:
+            assert installed_client(processes[0]) == timing["wan_files"]
         timing["recovered_chats"] = after
         resumed = after[2]
     print(
@@ -331,7 +361,9 @@ def main():
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--recover", action="store_true", help="unload, rejoin, reload and chat again")
     recovery.add_argument("--auto-recover", action="store_true", help="restart one join and wait for automatic reload")
-    parser.add_argument("--measure-server", type=Path, help="path to CPU llama-server for paired SmolLM2 trials")
+    server = parser.add_mutually_exclusive_group()
+    server.add_argument("--measure-server", type=Path, help="path to CPU llama-server for paired SmolLM2 trials")
+    server.add_argument("--installed-wan", action="store_true", help="exercise tendril setup --wan on SmolLM2")
     parser.add_argument("--skip-warmup", action="store_true", help="disable the dummy pass in a measured trial")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--text-only", action="store_true")
@@ -345,8 +377,8 @@ def main():
     args.binary, args.model = args.binary.resolve(strict=True), args.model.resolve(strict=True)
     if args.measure_server:
         args.measure_server = args.measure_server.resolve(strict=True)
-        if args.vision or digest(args.model) != SLM["sha256"]:
-            parser.error("measure the pinned SmolLM2 text GGUF")
+    if (args.measure_server or args.installed_wan) and (args.vision or digest(args.model) != SLM["sha256"]):
+        parser.error("measure the pinned SmolLM2 text GGUF")
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         # Host logs can contain private control tokens and invitations.

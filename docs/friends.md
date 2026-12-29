@@ -67,6 +67,36 @@ shared chat slots by default. They are available to any participant.
 Extra requests can queue. The host can start without a model and run
 `tendril load MODEL` to review the real plan before downloading weights.
 
+### Reduce the wait for a new prompt
+
+On the **host only**, you can try a client that batches requests for
+information about each new prompt shape. This helps most when round trips
+are slow. See the [measured benefit and limits](#time-to-first-token-on-three-networks).
+Leave the other machines on the usual `tendril setup` and `tendril join` commands.
+
+Use the same model and memory limits as above. Building requires Git,
+Bash, CMake, Ninja, tar, patch and a C++17 compiler. Set
+`CMAKE_BUILD_PARALLEL_LEVEL=1` to reduce compiler memory use.
+
+```bash
+tendril setup --wan
+tendril serve --friends 3 --wan --name air --max-memory 8GiB "$model"
+```
+
+The first command builds two client libraries from the pinned b13733
+commit and checks that the resulting server can see the accelerator.
+It keeps the original installation for workers and normal sessions.
+If you already have the llama.cpp Git repository with that commit, add
+`--llama-source /path/to/llama.cpp` to the setup command. The build reads
+the committed source and leaves the checkout alone.
+
+Unset any `TENDRIL_LLAMA_SERVER` override before selecting `--wan`.
+Omit `--wan` when starting the host to return to the stock release.
+Both clients use the same model files and member disk caches. This is
+experimental. We tested the installer on Linux x86-64 CPU and the two
+libraries on CUDA. The Apple Silicon and Linux arm64 build paths still
+need hardware testing.
+
 ### Resume a host download
 
 For a large Hugging Face file, include its full 40-character commit

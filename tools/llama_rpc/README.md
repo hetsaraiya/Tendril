@@ -32,6 +32,11 @@ Measure other checkpoint formats before using this module for them.
 
 ## Build and check
 
+To run the patched client on the host, use
+[`tendril setup --wan`](../../docs/friends.md#reduce-the-wait-for-a-new-prompt).
+It uses the same build script in `--wan-only` mode. The steps below build
+all three Linux clients for comparisons and low-level checks.
+
 Use Git, a C++17 compiler, CMake, Ninja, GNU patch, tar and Python 3.12.
 Run from the Tendril repository root. Use a fresh directory on a filesystem
 that allows executables, including the Python temporary directory.
@@ -177,6 +182,25 @@ fell from 23.85 to 19.25 s (19.3%). Load time fell from 14.39 to
 12.82 s. A second round took 7.68 and 5.42 s respectively. Only two
 deployments per build were measured. Concurrent requests can produce
 different batch sizes even with repeated prompts. Every reply matched.
+
+### Installed host and automatic recovery
+
+The [installation check](results/installed-wan-2026-12-29.jsonl) used
+`tendril setup --wan` with an existing CPU release. The source fetch
+and two-job build took 301.1 s on this laptop. Repeating setup took
+0.11 s. The checksums of both release executables and both original
+client libraries stayed the same.
+
+Four Linux namespace trials used the patched, release, release and
+patched clients with 25 and 50 ms one-way delays, 8/14/8 blocks and three
+512-token slots. We stopped one worker after two simultaneous rounds,
+restarted it and sent another round after automatic recovery. On each
+patched deployment we verified the loaded files before and after reload.
+All 36 eight-token answers matched. The median time from launch to
+the last first-round reply went from 23.59 to 19.37 s, saving 16.2% and
+19.6% in the two pairs. The warm round varied from 50.5% slower to
+37.3% faster. Recovery took a median 18.87 and 17.33 s respectively.
+These are CPU measurements with simulated delays.
 
 ### Repeat the measurements
 
