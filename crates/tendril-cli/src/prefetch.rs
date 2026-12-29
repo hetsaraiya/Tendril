@@ -1,0 +1,117 @@
+//! Let a member with a slow download prepare its own planned layer range
+//! while the rest of the group is offline. Never needs an invitation.
+
+use anyhow::Result;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tendril_cluster::machine::{default_cache, engine_cache};
+use tendril_cluster::prefetch::Source;
+use tendril_core::Bytes;
+use tendril_engines::engines::llamacpp;
+
+#[derive(clap::Args)]
+pub struct Args {
+    /// Public org/repo/file.gguf@40-digit-commit, first shard for a split GGUF.
+    pub model: Source,
+    /// Zero-based first and last blocks, inclusive, as printed by tendril plan --friends.
+    #[arg(long, value_name = "FIRST-LAST", value_parser = interval)]
+    pub layers: (u64, u64),
+    /// Maximum tensor bytes for this range, e.g. 13GiB. Excludes transfer overhead.
+    #[arg(long, value_name = "SIZE", value_parser = limit)]
+    pub max_cache: Bytes,
+    /// Print cached, verified and fetched tensor bytes as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+fn interval(s: &str) -> Result<(u64, u64)> {
+    let parse = |n: &str| n.trim().parse::<u64>().ok();
+    let bounds = s.split_once('-').and_then(|(a, b)| {
+        let (first, last) = (parse(a)?, parse(b)?);
+        (first <= last).then_some((first, last.checked_add(1)?))
+    });
+    bounds.ok_or_else(|| anyhow::anyhow!("use an inclusive range like 0-40"))
+}
+
+fn limit(s: &str) -> Result<Bytes> {
+    Bytes::parse(s)
+        .filter(|b| *b > Bytes::ZERO)
+        .ok_or_else(|| anyhow::anyhow!("enter a positive tensor budget, e.g. 13GiB"))
+}
+
+pub fn run(a: Args) -> Result<()> {
+    let cache = engine_cache(&default_cache(), llamacpp::ID);
+    let saved = AtomicU64::new(0);
+    let report = |done: u64, total: u64| {
+        let old = saved.fetch_max(done, Ordering::Relaxed);
+        if done > old && (done == total || done >> 28 > old >> 28) {
+            eprintln!("Cached or verified {} of {}", Bytes(done), Bytes(total));
+        }
+    };
+    let stats = tokio::runtime::Runtime::new()?.block_on(a.model.prime(
+        &cache,
+        a.layers,
+        a.max_cache.0,
+        report,
+    ))?;
+    if a.json {
+        println!("{}", serde_json::to_string(&stats)?);
+    } else if stats.tensor_bytes == 0 {
+        println!("No eligible tensors in this range. Check the block numbers. Small tensors come from the host.");
+    } else {
+        println!(
+            "Ready · {} reused · {} fetched · use join --prefetch with the same pinned model",
+            Bytes(stats.reused_bytes),
+            Bytes(stats.fetched_bytes)
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cli, Cmd};
+    use clap::Parser;
+
+    #[test]
+    fn ranges_match_the_display_including_single_blocks() {
+        assert_eq!(interval("0-40").unwrap(), (0, 41));
+        assert_eq!(interval("41-76").unwrap(), (41, 77));
+        assert_eq!(interval("3-3").unwrap(), (3, 4));
+        for invalid in [
+            "",
+            "0",
+            "0-",
+            "-1-4",
+            "3-2",
+            "1-2-3",
+            "0-18446744073709551615",
+        ] {
+            assert!(interval(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn needs_a_pinned_public_source_and_a_positive_budget() {
+        let parse = |model: &str, budget: &str| {
+            Cli::try_parse_from([
+                "tendril",
+                "prefetch",
+                model,
+                "--layers",
+                "0-40",
+                "--max-cache",
+                budget,
+            ])
+        };
+        let file = "org/repo/model.gguf@0123456789012345678901234567890123456789";
+        let Cmd::Prefetch(a) = parse(file, "13GiB").unwrap().cmd else {
+            unreachable!()
+        };
+        assert_eq!(a.layers, (0, 41));
+        assert_eq!(a.max_cache.0, 13 << 30);
+        assert!(parse(file, "0").is_err());
+        assert!(parse(file, "13GB/s").is_err());
+        assert!(parse("org/repo/model.gguf@main", "13GiB").is_err());
+    }
+}

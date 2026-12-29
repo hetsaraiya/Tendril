@@ -3,7 +3,7 @@
 use super::PlanArgs;
 use anyhow::{ensure, Context, Result};
 use tendril_core::{
-    planner::shared::{fit_hint, partition, workload},
+    planner::shared::{fit_hint, partition, workload, Share},
     units::parse_tokens,
     Bytes,
 };
@@ -60,11 +60,14 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         .filter(|s| s.node != 0)
         .map(|s| s.memory.weights)
         .sum();
-    let prefetch: Bytes = shares
-        .iter()
-        .filter(|s| s.node != 0)
-        .map(|s| Bytes(cacheable_bytes(&resolved, s.layers)).min(s.memory.weights))
-        .sum();
+    let eligible = |s: &Share| {
+        if s.node == 0 {
+            Bytes::ZERO
+        } else {
+            Bytes(cacheable_bytes(&resolved, s.layers)).min(s.memory.weights)
+        }
+    };
+    let prefetch: Bytes = shares.iter().map(eligible).sum();
     if a.json {
         let stages: Vec<_> = shares
             .iter()
@@ -73,6 +76,7 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
                 serde_json::json!({
                     "machine": nodes[s.node].name, "backend": nodes[s.node].backend.label(),
                     "serves_api": s.node == 0, "layers": s.layers, "weight_bytes": m.weights,
+                    "prefetch_eligible_bytes": eligible(s),
                     "memory_needed": m.peak + m.margin, "memory_free": m.usable,
                     "shortfall": m.shortfall(), "memory": m,
                 })
@@ -112,6 +116,17 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
                 "    KV {} · scratch {} · transport {} · runtime {} · load {} · margin {}",
                 m.kv, m.scratch, m.transport, m.runtime, m.load_transient, m.margin
             );
+            let bytes = eligible(share);
+            if fits && bytes > Bytes::ZERO {
+                println!(
+                    "    To prepare {bytes} before joining, use a pinned public GGUF on this member"
+                );
+                println!(
+                    "    tendril prefetch \"$model\" --layers {lo}-{} --max-cache {}B",
+                    hi - 1,
+                    bytes.0
+                );
+            }
         }
         if !m.fits() {
             println!("    Short by {}", m.shortfall());

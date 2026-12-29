@@ -33,6 +33,14 @@ const GAP: u64 = 1 << 20;
 #[derive(Clone, Debug)]
 pub struct Source(Vec<String>);
 
+/// Payload bytes of the requested tensors, independent of HTTP overhead.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CacheStats {
+    pub tensor_bytes: u64,
+    pub reused_bytes: u64,
+    pub fetched_bytes: u64,
+}
+
 impl FromStr for Source {
     type Err = anyhow::Error;
 
@@ -138,13 +146,20 @@ fn request_limit(total: u64) -> u64 {
 }
 
 impl Source {
-    pub(crate) async fn prime(
+    /// Verify and populate b13733's RPC cache. The layer interval is
+    /// half-open, like the planner's. Budget counts eligible tensor bytes,
+    /// excluding request overhead, padding, retries and other cached models.
+    pub async fn prime(
         &self,
         cache: &Path,
         layers: (u64, u64),
         budget: u64,
         progress: impl Fn(u64, u64) + Sync,
-    ) -> Result<()> {
+    ) -> Result<CacheStats> {
+        ensure!(
+            layers.0 < layers.1 && budget > 0,
+            "invalid block range or cache budget"
+        );
         // No HF_TOKEN, cookies, custom repository endpoint, or URLs from the
         // invitation. Avoid a fixed total timeout on home internet links.
         // HTTP/2 would put all ranges on one connection, where a single lost
@@ -165,7 +180,7 @@ impl Source {
         layers: (u64, u64),
         budget: u64,
         progress: impl Fn(u64, u64) + Sync,
-    ) -> Result<()> {
+    ) -> Result<CacheStats> {
         let mut spans = Vec::new();
         let mut total = 0u64;
         let headers: Vec<_> = self
@@ -183,7 +198,7 @@ impl Source {
                     .context("invalid prefetch size")?;
                 ensure!(
                     total <= budget,
-                    "assigned tensors exceed this reservation. Check the pinned GGUF"
+                    "assigned tensors exceed the cache budget. Check the block range and pinned GGUF"
                 );
                 spans.push(span);
             }
@@ -209,11 +224,19 @@ impl Source {
                 None => missing.push(span),
             }
         }
+        let absent: u64 = missing.iter().map(Span::size).sum();
         let (_, damaged) = tokio::try_join!(
             download_all(client, missing, &store, &saved),
             damaged(kept, &saved)
         )?;
-        download_all(client, damaged, &store, &saved).await
+        let fetched = absent + damaged.iter().map(Span::size).sum::<u64>();
+        download_all(client, damaged, &store, &saved).await?;
+        ensure!(done.into_inner() == total, "incomplete tensor cache");
+        Ok(CacheStats {
+            tensor_bytes: total,
+            fetched_bytes: fetched,
+            reused_bytes: total - fetched,
+        })
     }
 }
 
@@ -762,12 +785,12 @@ mod tests {
         assert!(fill(6 * size - 1).await.is_err());
         assert!(origin.take_ranges().is_empty());
 
-        fill(6 * size).await?;
+        assert_eq!(fill(6 * size).await?.fetched_bytes, 6 * size);
         assert_eq!(origin.take_ranges().len(), 2);
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2, 3, 4, 5, 6]);
         check_files(&rpc, origin.tensors());
 
-        fill(6 * size).await?;
+        assert_eq!(fill(6 * size).await?.reused_bytes, 6 * size);
         assert!(origin.take_ranges().is_empty());
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2, 3, 4, 5, 6]);
 
@@ -777,12 +800,45 @@ mod tests {
         data[size as usize / 2] ^= 1;
         std::fs::write(rpc.join(&names[1]), data)?;
         std::fs::remove_file(rpc.join(&names[4]))?;
-        fill(6 * size).await?;
+        let repaired = fill(6 * size).await?;
+        assert_eq!(repaired.fetched_bytes, 2 * size);
+        assert_eq!(repaired.reused_bytes, 4 * size);
         let ranges = origin.take_ranges();
         assert_eq!(ranges.len(), 2);
         assert!(ranges.iter().all(|(start, end)| end - start + 1 == size));
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2, 3, 4, 5, 6]);
         check_files(&rpc, origin.tensors());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn prefetch_before_join_reuses_only_the_requested_blocks() -> Result<()> {
+        let size = 11 << 20;
+        let origin = Origin::start(vec![origin::shard(0, 4, size, 100)], Link::default()).await;
+        let source = Source(origin.urls());
+        let client = Client::builder().no_proxy().build()?;
+        let tmp = tempfile::tempdir()?;
+        let cache =
+            crate::machine::engine_cache(tmp.path(), tendril_engines::engines::llamacpp::ID);
+        let rpc = cache.join("rpc");
+        source
+            .fill(&client, &cache, (1, 3), 2 * size, |_, _| ())
+            .await?;
+        assert_eq!(origin.take_ranges().len(), 1);
+        check_files(&rpc, origin.tensors().skip(1).take(2));
+        // The same live assignment fetches no tensors, a changed one
+        // needs only the new block. Never discard the old cached range.
+        source
+            .fill(&client, &cache, (1, 3), 2 * size, |_, _| ())
+            .await?;
+        assert!(origin.take_ranges().is_empty());
+        source
+            .fill(&client, &cache, (2, 4), 2 * size, |_, _| ())
+            .await?;
+        let ranges = origin.take_ranges();
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0].1 - ranges[0].0 + 1, size);
+        check_files(&rpc, origin.tensors().skip(1));
         Ok(())
     }
 

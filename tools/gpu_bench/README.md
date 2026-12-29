@@ -83,6 +83,28 @@ and 23.33 s with it disabled. The public CLI keeps the engine default.
 
 ### Member download benchmark
 
+For the [command-line cache test](results/friends-prepare-2026-12-29.jsonl),
+use a new directory. The first command must fail before downloading tensors.
+The file is the pinned LFM3-VL-2B Q4_K_M used in the image checks.
+
+```bash
+export TENDRIL_CACHE="$(mktemp -d)"
+src=LiquidAI/LFM3-VL-2B-GGUF/LFM3-VL-2B-Q4_K_M.gguf@1add221a5ea6c047fcf1eaaf2d247939d7cf8849
+"$BENCH_BIN/tendril" prefetch "$src" --layers 0-10 --max-cache 64511999B --json
+for range in 0-10 0-10 0-15 0-15; do
+    budget=64512000B
+    if [ "$range" = 0-15 ]; then budget=170000000B; fi
+    "$BENCH_BIN/tendril" prefetch "$src" --layers "$range" --max-cache "$budget" --json
+done
+unset TENDRIL_CACHE
+```
+
+Five large tensors totaled 64,512,000 bytes. Repeating the range fetched
+zero tensor bytes. Expanding to seven tensors reused all five and fetched
+25,804,800 bytes. Repeating that range fetched zero tensor bytes again.
+The tests include header lookups and local verification. Times measure a
+single Linux client and depend on the public repository and link.
+
 The [local HTTP measurements](results/friends-prefetch-http-2026-12-29.json)
 use generated GGUF files with 384 MiB of eligible tensors and an HTTP
 redirect per range. The test server simulates a 100 ms round trip, except

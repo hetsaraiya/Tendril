@@ -11,6 +11,7 @@ mod fit;
 mod inspect;
 mod node;
 mod plan;
+mod prefetch;
 mod serve;
 mod setup;
 mod ui;
@@ -48,6 +49,8 @@ struct Cli {
 enum Cmd {
     /// Install and verify the per-user llama.cpp build for friends mode.
     Setup,
+    /// Cache large tensors for a friend's planned blocks before joining.
+    Prefetch(prefetch::Args),
     /// Inference engines: which this machine has, and how to install the others.
     Engines(engines::EnginesArgs),
     /// Open a cluster on this machine; others join; dashboard + OpenAI API.
@@ -97,6 +100,7 @@ fn main() {
     }
     let r = match cli.cmd {
         Cmd::Setup => setup::run(),
+        Cmd::Prefetch(a) => prefetch::run(a),
         Cmd::Engines(a) => engines::run(a),
         Cmd::Serve(a) => serve::serve(a),
         Cmd::Join(a) => serve::join(a),

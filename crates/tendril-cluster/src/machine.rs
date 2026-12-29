@@ -37,3 +37,9 @@ pub fn default_cache() -> std::path::PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("tendril")
 }
+
+/// Shared by offline preparation and the engine process launched on join.
+pub fn engine_cache(root: &std::path::Path, engine: &str) -> std::path::PathBuf {
+    root.join("engines")
+        .join(tendril_engines::util::safe_name(engine))
+}

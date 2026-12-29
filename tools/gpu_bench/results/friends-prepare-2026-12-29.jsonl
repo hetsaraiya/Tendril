@@ -1,0 +1,5 @@
+{"layers": "0-10", "budget": 64511999, "rejected": true, "seconds": 3.074}
+{"tensor_bytes": 64512000, "reused_bytes": 0, "fetched_bytes": 64512000, "layers": "0-10", "budget": 64512000, "seconds": 12.849, "tensors": 5}
+{"tensor_bytes": 64512000, "reused_bytes": 64512000, "fetched_bytes": 0, "layers": "0-10", "budget": 64512000, "seconds": 3.573, "tensors": 5}
+{"tensor_bytes": 90316800, "reused_bytes": 64512000, "fetched_bytes": 25804800, "layers": "0-15", "budget": 170000000, "seconds": 5.744, "tensors": 7}
+{"tensor_bytes": 90316800, "reused_bytes": 90316800, "fetched_bytes": 0, "layers": "0-15", "budget": 170000000, "seconds": 3.729, "tensors": 7}

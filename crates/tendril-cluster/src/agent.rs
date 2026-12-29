@@ -752,9 +752,7 @@ impl RoleCtx {
             })?
             .clone();
         let cache = &self.agent.opts.cache;
-        let engine_cache = cache
-            .join("engines")
-            .join(tendril_engines::util::safe_name(&launch.engine));
+        let engine_cache = crate::machine::engine_cache(cache, &launch.engine);
         // Files first: models can be large, and the process needs them.
         let mut files = Vec::new();
         for f in &launch.files {

@@ -152,6 +152,35 @@ assigned to the two workers. Transfer overhead and actual cache hits
 determine the real saving. Direct downloads can take longer on fast local
 links and for models with few eligible tensors, so each member opts in.
 
+### Prepare a slow member before the group meets
+
+Run `tendril plan --friends --cluster examples/friends.toml --explain`
+with the pinned model and the intended chat settings. Each eligible
+worker gets a suggested command and a cache budget. The range is inclusive,
+following the human-readable plan. For the text-only Bolt example, the
+first T4 can prepare its own 41 blocks before receiving an invitation.
+
+```bash
+model=unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf@34841e360524d421c564cc3ed247aa04a865473b
+tendril prefetch "$model" --layers 0-40 --max-cache 13GiB
+# Later, when the host is online
+tendril join --invite --name east --max-memory 16GiB --prefetch "$model"
+```
+
+This first command needs network access to the public repository, disk
+space and no GPU reservation. It verifies any previously cached tensors.
+Keep the same `TENDRIL_CACHE` setting for both commands. When the live
+plan changes, Tendril can reuse overlapping blocks. It fetches any
+missing eligible weights for the actual range. Previously cached
+blocks remain available on disk.
+
+`--max-cache` limits the total eligible tensor bytes for the requested
+range, including cache hits. It excludes headers, retries, gaps between
+tensors and existing files outside the range. A budget that is too small
+stops before tensor downloads. Use `--json` to see payload bytes fetched
+and reused. The planner's JSON layer intervals have an exclusive end.
+For example, `[0,41]` corresponds to `--layers 0-40`.
+
 ## Network options
 
 1. **Default.** Both ends use iroh rendezvous to find a direct encrypted
