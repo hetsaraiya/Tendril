@@ -41,7 +41,10 @@ Both comparisons used short replies on the same three GPUs within each study.
 
 For a pinned public GGUF, members can
 [download their assigned weights directly](docs/friends.md#reduce-the-hosts-upload)
-with `tendril join --invite --prefetch "$model"`. If the host uses
+with `tendril join --invite --prefetch "$model"`. To [check how much is
+missing](docs/friends.md#prepare-a-slow-member-before-the-group-meets)
+first, run `tendril prefetch "$model" --layers 0-40 --estimate` with
+your own block range from the plan. If the host uses
 `--wan`, members can add `--wan` to fetch smaller weights as well.
 This saves host upload but can slow startup on a fast local link.
 

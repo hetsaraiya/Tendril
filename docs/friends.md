@@ -148,6 +148,46 @@ To use images, select a smaller compatible vision model and its matching
 encoding. These are capacity estimates. No Apple hardware contributed
 to the measurements below.
 
+### An Air, a T4 and a DGX Spark
+
+The [Spark example](../examples/friends-spark.toml) budgets 8 GiB on
+the Air, 14,221 MiB on the T4 and 100 GiB on the Spark. We read the
+headers for three quantizations of [Nemotron 3.5 Super VL 120B](https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF/tree/75a5829055f69a0359085ae6bbd0a81b60bc05c6).
+These are [estimates](../tools/gpu_bench/results/friends-spark-members.jsonl)
+for three 2,048-token chats, including the 1.73 GB vision projector.
+We have yet to run this group on the actual hardware.
+
+| Quantization | Total weights | Estimated fit | Blocks on T4 | Blocks on Spark | Blocks on Air |
+| --- | ---: | --- | ---: | ---: | ---: |
+| UD-Q4_K_XL | 88.63 GB | Yes | 81–87 | 0–80 | 88 |
+| UD-Q5_K_XL | 112.43 GB | Yes | 0–9 | 10–87 | 88 |
+| UD-Q6_K_XL | 122.71 GB | No | — | — | — |
+
+The middle option exceeds the Spark's **100 GiB contribution** by
+itself. The host has only 210 MiB to spare after the planner's reserves
+in both fitting plans. Check its available memory again before loading.
+It needs disk space for all the shards and the projector.
+
+To check the 88.63 GB option, use the first of its three shards.
+
+```bash
+model=unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF/UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00001-of-00003.gguf@75a5829055f69a0359085ae6bbd0a81b60bc05c6
+tendril plan --friends --cluster examples/friends-spark.toml --wan \
+  --context 2048 --concurrency 3 --upload-mbps 40 --explain "$model"
+
+# On the Spark, using the same model value
+tendril prefetch "$model" --wan --layers 0-80 --estimate
+# On the T4
+tendril prefetch "$model" --wan --layers 81-87 --estimate
+```
+
+The estimates use the optional [WAN client](#reduce-the-wait-for-a-new-prompt).
+With empty caches, the Spark would download 74.31 GB of eligible weights
+and the T4 would download 8.30 GB. We checked the two workers' estimates
+independently against the host plan. The 112.43 GB option changes the
+ranges and raises those figures to 95.43 GB and 10.98 GB respectively.
+Use the ranges in your own plan if any settings or memory limits differ.
+
 ## Reduce the host's upload
 
 For a **public** Hugging Face GGUF, the members can each download large
@@ -232,13 +272,22 @@ first T4 can prepare its own 41 blocks before receiving an invitation.
 
 ```bash
 model=unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf@34841e360524d421c564cc3ed247aa04a865473b
+# Check what is missing before downloading weights
+tendril prefetch "$model" --layers 0-40 --estimate
+# Prepare the cache if the estimate fits your budget
 tendril prefetch "$model" --layers 0-40 --max-cache 13GiB
 # Later, when the host is online
 tendril join --invite --name east --max-memory 16GiB --prefetch "$model"
 ```
 
-This first command needs network access to the public repository, disk
-space and no GPU reservation. It verifies any previously cached tensors.
+`--estimate` reads the public shard headers as needed and saves the
+tensor locations. It verifies existing files without downloading or
+repairing weights. With `--json`, `missing_bytes` includes any damaged
+tensors and `reused_bytes` counts only verified data. For the download,
+use the full `tensor_bytes` as the minimum `--max-cache` budget. The
+estimate excludes header requests, transfer overhead and unrelated files.
+Neither command needs a GPU reservation.
+
 Keep the same `TENDRIL_CACHE` setting for both commands. When the live
 plan changes, Tendril can reuse overlapping blocks. It fetches any
 missing eligible weights for the actual range. Previously cached

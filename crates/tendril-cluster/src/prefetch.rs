@@ -47,6 +47,33 @@ pub struct CacheStats {
     pub fetched_bytes: u64,
 }
 
+/// Eligible payload for a member, after checking its existing receipts and files.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct CacheEstimate {
+    pub tensor_bytes: u64,
+    pub reused_bytes: u64,
+    pub missing_bytes: u64,
+}
+
+struct Inventory<'a> {
+    total: u64,
+    store: Store,
+    missing: Vec<Span<'a>>,
+    kept: Vec<(Span<'a>, Entry)>,
+}
+
+impl Inventory<'_> {
+    async fn estimate(self) -> Result<CacheEstimate> {
+        let damaged = damaged(self.kept, &|_| {}).await?;
+        let missing = self.missing.iter().chain(&damaged).map(Span::size).sum();
+        Ok(CacheEstimate {
+            tensor_bytes: self.total,
+            reused_bytes: self.total - missing,
+            missing_bytes: missing,
+        })
+    }
+}
+
 impl FromStr for Source {
     type Err = anyhow::Error;
 
@@ -167,6 +194,28 @@ impl Source {
         self
     }
 
+    fn client() -> Result<Client> {
+        // No HF_TOKEN, cookies, custom repository endpoint, or URLs from the
+        // invitation. Avoid a fixed total timeout on home internet links.
+        // HTTP/2 would put all ranges on one connection, where a single lost
+        // packet or a per-connection limit slows every download.
+        Ok(Client::builder()
+            .https_only(true)
+            .http1_only()
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(75))
+            .build()?)
+    }
+
+    /// Check the assigned range without fetching or repairing any weights.
+    /// A cold check still reads public headers and caches tensor locations.
+    pub async fn estimate(&self, cache: &Path, layers: (u64, u64)) -> Result<CacheEstimate> {
+        self.inventory(&Self::client()?, cache, layers, u64::MAX)
+            .await?
+            .estimate()
+            .await
+    }
+
     /// Verify and populate b13733's RPC cache. The layer interval is
     /// half-open, like the planner's. Budget counts eligible tensor bytes,
     /// excluding request overhead, padding, retries and other cached models.
@@ -177,31 +226,21 @@ impl Source {
         budget: u64,
         progress: impl Fn(u64, u64) + Sync,
     ) -> Result<CacheStats> {
-        ensure!(
-            layers.0 < layers.1 && budget > 0,
-            "invalid block range or cache budget"
-        );
-        // No HF_TOKEN, cookies, custom repository endpoint, or URLs from the
-        // invitation. Avoid a fixed total timeout on home internet links.
-        // HTTP/2 would put all ranges on one connection, where a single lost
-        // packet or a per-connection limit slows every download.
-        let client = Client::builder()
-            .https_only(true)
-            .http1_only()
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(75))
-            .build()?;
-        self.fill(&client, cache, layers, budget, progress).await
+        self.fill(&Self::client()?, cache, layers, budget, progress)
+            .await
     }
 
-    async fn fill(
-        &self,
+    async fn inventory<'a>(
+        &'a self,
         client: &Client,
         cache: &Path,
         layers: (u64, u64),
         budget: u64,
-        progress: impl Fn(u64, u64) + Sync,
-    ) -> Result<CacheStats> {
+    ) -> Result<Inventory<'a>> {
+        ensure!(
+            layers.0 < layers.1 && budget > 0,
+            "invalid block range or cache budget"
+        );
         let mut spans = Vec::new();
         let mut total = 0u64;
         let headers: Vec<_> = self
@@ -228,6 +267,35 @@ impl Source {
             rpc: cache.join("rpc"),
             index: cache.join("prefetch"),
         };
+        let (mut missing, mut kept) = (Vec::new(), Vec::new());
+        for span in spans {
+            match store.entry(&span).await {
+                Some(entry) => kept.push((span, entry)),
+                None => missing.push(span),
+            }
+        }
+        Ok(Inventory {
+            total,
+            store,
+            missing,
+            kept,
+        })
+    }
+
+    async fn fill(
+        &self,
+        client: &Client,
+        cache: &Path,
+        layers: (u64, u64),
+        budget: u64,
+        progress: impl Fn(u64, u64) + Sync,
+    ) -> Result<CacheStats> {
+        let Inventory {
+            total,
+            store,
+            missing,
+            kept,
+        } = self.inventory(client, cache, layers, budget).await?;
         tokio::fs::create_dir_all(&store.rpc).await?;
         tokio::fs::create_dir_all(&store.index).await?;
         let done = AtomicU64::new(0);
@@ -238,13 +306,6 @@ impl Source {
         };
         // Download what is clearly missing while hashing the saved files,
         // then replace any damaged ones.
-        let (mut missing, mut kept) = (Vec::new(), Vec::new());
-        for span in spans {
-            match store.entry(&span).await {
-                Some(entry) => kept.push((span, entry)),
-                None => missing.push(span),
-            }
-        }
         let absent: u64 = missing.iter().map(Span::size).sum();
         let (_, damaged) = tokio::try_join!(
             download_all(client, missing, &store, &saved),
@@ -874,6 +935,67 @@ mod tests {
         assert_eq!(again.reused_bytes, large);
         assert_eq!(again.fetched_bytes, 0);
         assert!(origin.take_ranges().is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn estimate_only_fetches_headers_and_counts_damaged_data_as_missing() -> Result<()> {
+        let size = 3 << 20;
+        let origin = Origin::start(
+            vec![origin::shard(0, 1, size, 16), origin::shard(1, 2, size, 16)],
+            Link::default(),
+        )
+        .await;
+        let tmp = tempfile::tempdir()?;
+        let cache = tmp.path();
+        let client = Client::builder().no_proxy().build()?;
+        let source = Source::new(origin.urls()).for_host(true);
+        let cold = source
+            .inventory(&client, cache, (0, 3), u64::MAX)
+            .await?
+            .estimate()
+            .await?;
+        assert_eq!(
+            cold,
+            CacheEstimate {
+                tensor_bytes: 3 * size,
+                reused_bytes: 0,
+                missing_bytes: 3 * size,
+            }
+        );
+        assert!(origin.take_ranges().is_empty());
+        assert!(!cache.join("rpc").exists() && !cache.join("prefetch").exists());
+        source
+            .fill(&client, cache, (0, 2), 2 * size, |_, _| ())
+            .await?;
+        origin.take_counts();
+        // The public client refuses the fixture's HTTP URLs. All subsequent
+        // checks must work from the saved shard directories and receipts.
+        let warm = source.estimate(cache, (0, 3)).await?;
+        assert_eq!((warm.reused_bytes, warm.missing_bytes), (2 * size, size));
+        let rpc = cache.join("rpc");
+        let file = rpc.join(&files(&rpc)[0]);
+        let bad = vec![0_u8; size as usize];
+        std::fs::write(&file, &bad)?;
+        let partial = source.estimate(cache, (0, 3)).await?;
+        assert_eq!(
+            (partial.reused_bytes, partial.missing_bytes),
+            (size, 2 * size)
+        );
+        assert!(std::fs::read(&file)? == bad);
+        assert_eq!(origin.take_counts(), (0, 0, 0));
+        let stock = source
+            .clone()
+            .for_host(false)
+            .estimate(cache, (0, 3))
+            .await?;
+        assert_eq!(stock.tensor_bytes, 0);
+        let actual = source
+            .fill(&client, cache, (0, 3), 3 * size, |_, _| ())
+            .await?;
+        assert_eq!(actual.fetched_bytes, partial.missing_bytes);
+        assert_eq!(actual.reused_bytes, partial.reused_bytes);
+        assert_eq!(source.estimate(cache, (0, 3)).await?.missing_bytes, 0);
         Ok(())
     }
 

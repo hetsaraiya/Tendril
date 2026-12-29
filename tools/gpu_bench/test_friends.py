@@ -9,7 +9,7 @@ from pathlib import Path
 
 import friends_run as friends
 from friends_evidence import read_record, summarize
-from friends_plans import cases
+from friends_plans import SUPER_REVISION, cases
 
 RESULTS = Path(__file__).parent / "results"
 
@@ -291,6 +291,42 @@ class FriendsEvidence(unittest.TestCase):
                 self.assertTrue(all(s["memory_free"] < p["weight_bytes"] for s in p["stages"]))
                 if not text:
                     self.assertIn("--text-only", p["hint"])
+
+    def test_spark_member_estimates_match_each_assigned_range(self):
+        path = RESULTS / "friends-spark-members.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([r["case"] for r in rows], ["UD-Q4_K_XL", "UD-Q5_K_XL", "UD-Q6_K_XL"])
+        self.assertEqual([r["plan"]["fits"] for r in rows], [True, True, False])
+        self.assertEqual([r["plan"]["weight_bytes"] for r in rows], [88633016672, 112428241248, 122711626080])
+        budgets = {"air": 8 << 30, "east": 14221 << 20, "spark": 100 << 30}
+        for row in rows:
+            p, members = row["plan"], row["members"]
+            self.assertTrue(row["estimate"] and p["wan"] and not row["text_only"])
+            self.assertEqual(row["cluster"], "examples/friends-spark.toml")
+            self.assertTrue(row["source"].endswith(".gguf@" + SUPER_REVISION))
+            self.assertEqual((p["layers"], p["context"], p["concurrency"]), (89, 2048, 3))
+            self.assertEqual(p["projector_bytes"], 1733695840)
+            stages = p["stages"]
+            self.assertEqual({s["machine"]: s["memory_free"] for s in stages}, budgets)
+            self.assertEqual([s["backend"] for s in stages], ["CUDA", "CUDA", "Metal"])
+            self.assertEqual(p["fits"], all(s["memory_needed"] <= s["memory_free"] for s in stages))
+            if not p["fits"]:
+                self.assertEqual(members, {})
+                self.assertNotIn("host_upload", p)
+                continue
+            self.assertEqual(set(members), {"east", "spark"})
+            self.assertEqual(stages[2]["layers"], [88, 89])
+            self.assertEqual(p["host_upload"]["mbps"], 40)
+            for stage in stages[:2]:
+                size = stage["prefetch_eligible_bytes"]
+                self.assertGreater(size, 0)
+                self.assertEqual(members[stage["machine"]],
+                                 {"tensor_bytes": size, "reused_bytes": 0, "missing_bytes": size})
+            prepared = sum(m["missing_bytes"] for m in members.values())
+            self.assertEqual(prepared, p["prefetch_eligible_bytes"])
+            self.assertAlmostEqual(p["host_upload"]["prepared_weight_s"],
+                                   (p["remote_weight_bytes"] - prepared) / 5_000_000)
+        self.assertGreater(rows[1]["plan"]["weight_bytes"], budgets["spark"])
 
     def test_wan_prefetch_changes_only_download_estimates(self):
         def plans(name):

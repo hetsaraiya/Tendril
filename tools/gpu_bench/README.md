@@ -23,6 +23,17 @@ python3 tools/gpu_bench/friends_plans.py --wan > /tmp/tendril-friends-plans-wan.
 export BENCH_BIN="$PWD/target/release"
 ```
 
+To check the [Air, T4 and Spark estimates](results/friends-spark-members.jsonl),
+read the pinned Nemotron 3.5 Super VL 120B headers and run each worker's
+own `prefetch --estimate` in an empty temporary cache. The script compares
+the bytes to the host plan, verifies that no tensor data was cached and
+skips worker requests for plans that exceed the budgets. These commands
+use public header requests and no GPU time.
+
+```bash
+python3 tools/gpu_bench/friends_plans.py --wan --spark-members
+```
+
 For a free relay rehearsal on Linux, put the CPU version of b13733
 on PATH, including both llama-server and ggml-rpc-server. Supply the
 pinned SmolLM2 file from [friends_run.py](friends_run.py) as `$smol`.
