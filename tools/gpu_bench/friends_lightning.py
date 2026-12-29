@@ -70,7 +70,7 @@ def gcp_account(accounts):
     return matches[0].id
 
 
-def check_cloud(member, region, confirmed_account=False, *, turn=0):
+def check_cloud(member, region, confirmed_account=False, *, turn=0, vision=False):
     """An observed GCP DMI vendor or an actual GCP region is required."""
     info = member["identity"]
     require(member["index"] == 1 and info["provisioner"] == "Lightning AI"
@@ -84,10 +84,10 @@ def check_cloud(member, region, confirmed_account=False, *, turn=0):
     require(info.get("cloud") == "GCP", "could not confirm the worker's cloud network")
     info["region"] = region if re.fullmatch(r"[a-z]+-[a-z]+\d+(?:-[a-z])?", region) else None
     require(len(member["answers"]) == 1, "expected a single independent reply")
-    check_answer(member["answers"][0], (1 + turn) % 3)
+    check_answer(member["answers"][0], (1 + turn) % 3, vision)
 
 
-def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False):
+def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False, vision=False):
     # Only one job. A fresh SDK log tail may include previous rounds.
     # Number each record and send one cumulative snapshot per round.
     deadline = time.monotonic() + (CAPACITY_SECONDS + QUEUE_SECONDS if capacity or compare else JOB_SECONDS)
@@ -95,6 +95,7 @@ def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False):
     region = None
     errors = 0
     last_state = None
+    prepared = False
     while time.monotonic() < deadline:
         if mailbox.get(block=False, partition="closed"):
             return
@@ -114,6 +115,9 @@ def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False):
             continue
         for line in logs.splitlines():
             require("FRIENDS_GUEST_FAILED" not in line, "independent worker failed")
+            if not prepared and re.fullmatch(r"FRIENDS_PREPARED [0-9]+ [0-9]+\.[0-9]+", line):
+                prepared = True
+                print("Independent worker prepared", *line.split()[1:], flush=True)
             if not line.startswith("FRIENDS_GUEST "):
                 continue
             member = json.loads(line.split(" ", 1)[1])
@@ -128,7 +132,8 @@ def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False):
                 if account is not None:
                     with contextlib.suppress(Exception):
                         region = account.refresh().region or ""
-            check_cloud(member, region, account is not None and account.id == cloud_id, turn=0 if compare else turn)
+            check_cloud(member, region, account is not None and account.id == cloud_id,
+                        turn=0 if compare else turn, vision=vision)
             answers.extend(member["answers"])
             mailbox.put(member if compare else {**member, "answers": answers.copy()}, partition="answer")
             print("Independent worker answered round", turn + 1, flush=True)
@@ -139,9 +144,11 @@ def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False):
     raise TimeoutError("independent worker timed out")
 
 
-def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, compare=False):
-    require(case in ("", "bolt74_iq3") and not (case and compare), "unsupported independent test")
+def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, compare=False, wan=False):
+    require(case in ("", "bolt74_iq3", "qwen4") and not (case and compare), "unsupported independent test")
+    require(not wan or case, "WAN client requires a capacity model")
     capacity = bool(case)
+    vision = case == "qwen4"
     name = "tendril-" + secrets.token_hex(12)
     remote = f"uploads/{name}.tar.gz"
     with tempfile.TemporaryDirectory() as work, contextlib.ExitStack() as stack:
@@ -149,7 +156,7 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
         digest = package(binary_dir, archive)
         space.upload_file(str(archive), remote_path=remote, progress_bar=False, cloud_account=cloud_id)
         stack.callback(space.delete_file, remote, cloud_account=cloud_id)
-        call = coordinator.spawn(False, False, capacity, capacity, case, mailbox, compare=compare)
+        call = coordinator.spawn(vision, False, capacity, capacity, case, mailbox, compare=compare, wan=wan)
         job = None
         try:
             config = mailbox.get(timeout=720, partition="session")
@@ -167,7 +174,7 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
                            max_run_attempts=1, keep_minutes=0, interruptible=False,
                            secrets={"TENDRIL_ROUND": json.dumps(config)})
             print("Independent L4 job submitted", flush=True)
-            read_reply(job, cloud_id, mailbox, capacity=capacity, compare=compare)
+            read_reply(job, cloud_id, mailbox, capacity=capacity, compare=compare, vision=vision)
             result = call.get(timeout=640 if compare else 140)
         except BaseException:
             with contextlib.suppress(Exception):
@@ -187,14 +194,14 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
         return result
 
 
-def run_once(coordinator, mailbox, binary_dir, case="", *, compare=False):
+def run_once(coordinator, mailbox, binary_dir, case="", *, compare=False, wan=False):
     from lightning_sdk import CloudAccount, Job, Teamspace
     # Keep the operator's API keys, job logs, and session access out of
     # exception messages and traceback locals from the provider clients.
     try:
         space = select_space(Teamspace.list())
         account = gcp_account(CloudAccount.list(teamspace=space))
-        return trial(coordinator, mailbox, binary_dir, space, Job, account, case, compare=compare)
+        return trial(coordinator, mailbox, binary_dir, space, Job, account, case, compare=compare, wan=wan)
     except Exception as exc:  # noqa: BLE001 - third-party exceptions may include access credentials
         problem = type(exc).__name__
     raise RuntimeError(f"Lightning trial incomplete ({problem}). Check teamspace access and job status.")

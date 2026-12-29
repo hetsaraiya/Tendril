@@ -38,10 +38,11 @@ with SmolLM2, the median wait for first text on new prompt lengths fell
 from 3.38 to 1.36 seconds. Repeated lengths saw little change.
 
 In a [three-network test](docs/friends.md#a-3156-gb-model-on-three-separate-networks),
-a T4, L4 and A10 served **one 31.56 GB Bolt 74B model**. The GPU weight
-buffers exceeded the memory of the largest card. All three local clients
-received correct answers in seven simultaneous rounds. The first replies
-took nearly three minutes. Modal provisioned all three cloud machines.
+an AWS T4 and Oracle Cloud A10 on Modal joined a Google Cloud L4 on
+Lightning AI to serve **one 31.56 GB Bolt 74B model**. The GPU weight
+buffers exceeded the largest card's capacity by 6,637 MiB. All three
+people got correct answers simultaneously. The slowest cold reply
+took 122 seconds.
 
 This mode is experimental. The host sees prompts, workers receive weights,
 and a slow connection can limit every reply. See [the friends guide](docs/friends.md)

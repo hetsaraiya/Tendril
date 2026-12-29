@@ -3,17 +3,66 @@
 import copy
 import json
 import os
+import runpy
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import friends_evidence
 import friends_guest as guest
 import friends_lightning as lightning
 import friends_run as friends
+
+
+class PlacementProfiles(unittest.TestCase):
+    def load(self, profile, **extra):
+        # Intercept every SDK call, including image construction. No provider
+        # package, credentials, network or hardware is required by this test.
+        modal = MagicMock()
+        modal.is_local.return_value = False
+        app = modal.App.return_value
+        app.function.return_value = app.local_entrypoint.return_value = lambda fn: fn
+        env = dict(BENCH_FRIENDS=profile, BENCH_BIN="build", **extra)
+        with patch.dict(sys.modules, modal=modal), patch.dict(os.environ, env, clear=True):
+            script = runpy.run_path(str(Path(__file__).with_name("friends_app.py")))
+        limits = {call.kwargs["gpu"]: call.kwargs for call in app.function.call_args_list}
+        return script, limits
+
+    def test_narrow_region_only_on_requested_member(self):
+        for profile in ("lightning-bolt", "lightning-qwen4"):
+            _, broad = self.load(profile)
+            self.assertEqual({v["region"] for v in broad.values()}, {"us"})
+            script, narrow = self.load(profile, BENCH_A10_REGION="us-west")
+            self.assertEqual(narrow["A10"]["region"], "us-west")
+            self.assertEqual(narrow["T4"]["region"], "us")
+            self.assertTrue(all(v["max_containers"] == 1 and v["retries"] == 0 for v in narrow.values()))
+            self.assertEqual((narrow["A10"]["timeout"], narrow["T4"]["timeout"]), (1920, 3390))
+            self.assertEqual(narrow["T4"]["memory"][1], 24576 if profile == "lightning-qwen4" else 12288)
+            self.assertEqual(script["capacity_limits"]("bolt74_iq3", True), (1920, 3390))
+        with self.assertRaises(ValueError):
+            self.load("text", BENCH_A10_REGION="us-west")
+        with self.assertRaises(ValueError):
+            self.load("lightning-bolt", BENCH_A10_REGION="other")
+
+    def test_reimport_without_operator_environment_keeps_the_capacity_limit(self):
+        script, _ = self.load("text")
+        self.assertEqual(script["capacity_limits"]("qwen4", True), (1920, 3390))
+        self.assertEqual(script["capacity_limits"]("bolt74_iq3", False), (1920, 2340))
+        self.assertEqual(script["capacity_limits"]("granite", False), (660, 840))
+
+    def test_reject_mismatched_paid_job_flags_before_requesting_a_worker(self):
+        script, _ = self.load("lightning-qwen4")
+        with patch.dict(os.environ, {}, clear=True), patch.object(lightning, "run_once") as start:
+            options = {"lightning": True, "case": "qwen4", "vision": True, "series": True, "prefetch": True}
+            for changes in ({"wan": True}, {"compare": True}, {"vision": False}, {"case": "bolt74_iq3"},
+                            {"prefetch": False}, {"series": False}, {"pair": True}, {"lightning": False}):
+                with self.subTest(changes), self.assertRaises(ValueError):
+                    script["main"](**{**options, **changes})
+            start.assert_not_called()
 
 
 class IndependentWorker(unittest.TestCase):
@@ -181,11 +230,30 @@ class IndependentWorker(unittest.TestCase):
         job.started_at = None
         with patch("friends_lightning.package", return_value="b" * 64), patch("builtins.print"), \
                 patch("friends_lightning.read_reply"):
-            lightning.trial(api, mailbox, Path(), space, jobs, "gcp", "bolt74_iq3")
-        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", mailbox, compare=False)
+            lightning.trial(api, mailbox, Path(), space, jobs, "gcp", "bolt74_iq3", wan=True)
+        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", mailbox, compare=False, wan=True)
         args = jobs.run.call_args.kwargs
         self.assertIn("timeout -k 5s 1920s", args["command"])
         self.assertEqual((args["num_machines"], args["max_run_attempts"]), (1, 1))
         self.assertEqual(json.loads(args["secrets"]["TENDRIL_ROUND"])["case"], "bolt74_iq3")
         job.stop.assert_not_called()
         self.assertRaises(RuntimeError, lightning.trial, api, mailbox, Path(), space, jobs, "gcp", "unknown")
+        self.assertRaises(RuntimeError, lightning.trial, api, mailbox, Path(), space, jobs, "gcp", wan=True)
+
+    @patch("friends_guest.subprocess.run")
+    def test_prepare_only_the_planned_blocks_before_join(self, command):
+        node = SimpleNamespace(binary=Path("/bin/tendril"), index=1, env={}, identity={})
+        stats = {"tensor_bytes": 98765, "fetched_bytes": 98765, "reused_bytes": 0}
+        command.return_value.stdout = json.dumps(stats)
+        for key, interval, budget in [("qwen4", "0-15", "10GiB"), ("bolt74_iq3", "0-40", "14221MiB")]:
+            with self.subTest(key), patch("builtins.print"):
+                source = guest.prepare_member(node, key)
+                self.assertEqual(command.call_args.args[0],
+                                 [node.binary, "prefetch", source, "--layers", interval,
+                                  "--max-cache", budget, "--json"])
+                self.assertIn(friends.w.MANIFEST["models"][key]["revision"], source)
+                self.assertEqual(node.identity["prepared"]["tensor_bytes"], 98765)
+        for key, value in [("tensor_bytes", 0), ("fetched_bytes", 1234), ("reused_bytes", 1)]:
+            command.return_value.stdout = json.dumps({**stats, key: value})
+            with self.assertRaisesRegex(RuntimeError, "empty cache"):
+                guest.prepare_member(node, "bolt74_iq3")

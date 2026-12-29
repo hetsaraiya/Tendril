@@ -115,6 +115,35 @@ class FriendsEvidence(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "measured GPU weight buffers"):
             friends.validate(smaller)
 
+    def test_large_split_across_two_services_and_three_clouds(self):
+        record = read_record((RESULTS / "friends-bolt74-lightning-2026-12-29.json").read_text())
+        reference = read_record((RESULTS / "friends-bolt74-2026-12-29.json").read_text())
+        study = read_record((RESULTS / "friends-wan-2026-12-29.json").read_text())
+        report = summarize(record)
+        self.assertEqual(report["clouds"], ["AWS", "GCP", "OCI"])
+        self.assertEqual(report["provisioners"], ["Modal", "Lightning AI", "Modal"])
+        self.assertEqual(report["wan_files"], study["trials"][1]["files"])
+        self.assertEqual(report["blocks_per_stage"], [41, 36, 11])
+        self.assertEqual(report["gpu_weight_buffers_mib"], 29671.49)
+        self.assertTrue(report["buffers_exceed_every_card"])
+        self.assertEqual(report["host_bytes_until_ready"], 555878931)
+        self.assertEqual(report["prepared_before_join"]["tensor_bytes"], 12398837760)
+        # A run may stop after the first round. Do not count the six missing
+        # rounds or include the initial GPU work in warm measurements.
+        self.assertEqual((report["overlapping_rounds"], report["answers"]), (1, 3))
+        self.assertIsNone(report["median_slowest_warm_request_s"])
+        for member, control in zip(record["nodes"], reference["nodes"], strict=True):
+            for key in ("digest", "tokens"):
+                self.assertEqual(member["answers"][0][key], control["answers"][0][key])
+        for field, value in (("layers", [0, 42]), ("fetched_bytes", 0), ("seconds", 0), ("reused_bytes", 1)):
+            bad = copy.deepcopy(record)
+            bad["nodes"][1]["identity"]["prepared"][field] = value
+            with self.subTest(field), self.assertRaisesRegex(RuntimeError, "pre-join"):
+                summarize(bad)
+        del record["wan_files"]["libllama.so.1"]
+        with self.assertRaisesRegex(RuntimeError, "WAN libraries"):
+            summarize(record)
+
     def test_seven_overlapping_image_rounds_match_the_reference(self):
         record = json.loads((RESULTS / "friends-series-2026-12-29.json").read_text())
         friends.validate(record)

@@ -147,6 +147,12 @@ def validate(result, *, pair=False):
     vision = bool(layout.get("vision"))
     scenario = result.get("case")
     require(not pair or vision, "pair is an image test")
+    if "wan_files" in result:
+        files = result["wan_files"]
+        require(scenario in ("qwen4", "bolt74_iq3") and "provisioners" in result
+                and set(files) == {"llama-server", "libggml-rpc.so", "libllama.so.1"}
+                and all(re.fullmatch("[0-9a-f]{64}", h) for h in files.values()),
+                "unconfirmed WAN libraries")
     if scenario:
         require(scenario in CAPACITY and vision == (scenario == "qwen4"), "wrong capacity case")
         settings = CAPACITY[scenario]
@@ -157,6 +163,14 @@ def validate(result, *, pair=False):
         limits = {}
         for m, cap in zip(info, settings["caps"], strict=True):
             limits[m["node"]] = int(cap[:-3]) << (30 if cap.endswith("GiB") else 20)
+        if "prepared" in info[1]:
+            before = info[1]["prepared"]
+            require(result.get("prefetch") and info[1].get("provisioner") == "Lightning AI" and
+                    before["seconds"] > 0 and before["reused_bytes"] == 0 and
+                    before["layers"] == layout["stages"][0]["layers"] and
+                    info[1]["node"] == layout["stages"][0]["machine"] and
+                    0 < before["tensor_bytes"] == before["fetched_bytes"] <= info[1]["cached_bytes"],
+                    "incorrect pre-join cache")
         require(all(s["memory_free"] <= limits.get(s["machine"], 0) for s in layout["stages"]),
                 "advertised capacity exceeds configured budget")
         require(all(layout["weights"] > s["memory_free"] for s in layout["stages"]),
@@ -187,7 +201,10 @@ def validate(result, *, pair=False):
                 "measured GPU weight buffers fit one card")
     turns = len(nodes[0]["answers"])
     require(turns and all(len(m["answers"]) == turns for m in nodes), "incomplete chat round")
-    require(info[0]["requests"] == size * turns, "inconsistent request counts")
+    if "text_probe" in result:
+        require(scenario == "qwen4", "unexpected probe")
+        check_answer(result["text_probe"], 0)
+    require(info[0]["requests"] == size * turns + int("text_probe" in result), "inconsistent request counts")
     for round_index, turn in enumerate(zip(*(m["answers"] for m in nodes), strict=True)):
         for index, answer in enumerate(turn):
             case = (index + round_index) % 3 if vision or scenario else index
@@ -478,6 +495,9 @@ class Node:
         count = None
         input_count = None
         done = False
+        stream_error = False
+        reasoning = 0
+        reason = None
         timeout = 350 if self.capacity else (200 if vision else 75)
         with w.post(port or self.port, "v1/chat/completions", body, timeout=timeout) as response:
             for line in response:
@@ -488,15 +508,28 @@ class Node:
                     done = True
                     break
                 chunk = json.loads(data)
+                stream_error |= "error" in chunk
                 count = (chunk.get("usage") or {}).get("completion_tokens", count)
                 input_count = (chunk.get("usage") or {}).get("prompt_tokens", input_count)
                 for choice in chunk.get("choices", []):
-                    delta = choice.get("delta", {}).get("content")
+                    reason = choice.get("finish_reason") or reason
+                    fields = choice.get("delta") or {}
+                    reasoning += len(fields.get("reasoning_content") or "")
+                    delta = fields.get("content")
                     if delta:
                         first = first or time.time()
                         parts.append(delta)
         text = "".join(parts)
-        require(done and text and first, "incomplete streamed chat")
+        if stream_error or not (done and text and first and isinstance(count, int) and count > 0):
+            # Print only fixed labels and counters. Errors and reasoning can
+            # contain private input and provider metadata.
+            print("STREAM_STATS", json.dumps({
+                "done": done, "error": stream_error, "content_chars": len(text), "reasoning_chars": reasoning,
+                "finish": reason if reason in ("stop", "length", "error") else None,
+                "count": count if isinstance(count, int) else None,
+                "elapsed_s": round(time.time() - sent, 3),
+            }), flush=True)
+            raise RuntimeError("incomplete streamed chat")
         return {
             "question": case,
             "answer": text,

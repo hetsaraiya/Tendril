@@ -211,6 +211,38 @@ stops before tensor downloads. Use `--json` to see payload bytes fetched
 and reused. The planner's JSON layer intervals have an exclusive end.
 For example, `[0,41]` corresponds to `--layers 0-40`.
 
+### Run the three-person Bolt example
+
+Use the pinned `model` value above on all three machines and run
+`tendril setup` on each one first. This example uses the planning limits
+from [friends.toml](../examples/friends.toml). The 8 GiB host needs
+enough **disk** space for the entire 31.56 GB file. Each worker needs
+about 12.5 GB of cache space plus headroom. Check your actual budgets
+with `tendril plan` first. The Apple Silicon example is a projection.
+
+Start the host, then privately share the invitation it prints.
+
+```bash
+tendril serve --friends 3 --name air --max-memory 8GiB --text-only \
+  --context 2048 --concurrency 3 --auto-recover "$model"
+```
+
+Run one of these commands per worker. Paste the invitation when
+prompted. The optional pre-join download above uses the same cache.
+
+```bash
+# First worker
+tendril join --invite --resume --name east --max-memory 14221MiB --prefetch "$model"
+
+# Second worker
+tendril join --invite --resume --name west --max-memory 14221MiB --prefetch "$model"
+```
+
+Each person can now use `tendril chat` in a second terminal once
+`tendril status` shows the model is ready. For the optional faster
+client, follow [the host installation steps](#reduce-the-wait-for-a-new-prompt)
+and add `--wan` to the host command.
+
 ## Network options
 
 1. **Default.** Both ends use iroh rendezvous to find a direct encrypted
@@ -356,6 +388,29 @@ python3 tools/gpu_bench/friends_wan.py --report tools/gpu_bench/results/friends-
 
 ### A 31.56 GB model on three separate networks
 
+In the [two-provider Bolt 74B run](../tools/gpu_bench/results/friends-bolt74-lightning-2026-12-29.json),
+Lightning AI supplied the Google Cloud L4. Modal supplied the AWS T4
+host and Oracle Cloud A10. Each participant ran one copy of Tendril
+with one GPU. They shared a single text-only UD-IQ3_XXS GGUF. The
+machines contributed 41, 11 and 36 transformer blocks respectively.
+All 89 layers including the output layer were offloaded. The 29,671.49
+MiB of GPU weight buffers exceeded the largest card by 6,637.49 MiB.
+
+The L4 prepared 12.40 GB in 36.80 s before joining. The two workers
+cached 24.82 GB of eligible tensors. The T4 sent **555.88 MB** through
+readiness. Provisioning, downloading and joining took 507.51 s and
+loading took 308.75 s. The serving process used the same two patched
+libraries as the small-model comparison above.
+
+All three local endpoints answered concurrently in the first round.
+Paris, Tokyo and Rome matched the earlier three-cloud run in text
+and token count. Cold replies took 119.05–121.61 s. The runner read
+a shorter default time limit inside the remote process and stopped
+after one round. There is no warm result from this run. The runner
+now derives the deadline from the requested case and providers.
+
+#### Earlier seven-round result
+
 In the [Bolt 74B trial](../tools/gpu_bench/results/friends-bolt74-2026-12-29.json),
 one text-only UD-IQ3_XXS GGUF served all three people. Modal provisioned
 three machines in different clouds, with no shared disk. The team used
@@ -443,7 +498,15 @@ lost access and the returning worker could chat after reload.
 The [header sweep](../tools/gpu_bench/results/friends-plans.jsonl)
 records all twelve projected layouts, including ones that failed.
 
-Two early image tests were incomplete. The [three-way trial](../tools/gpu_bench/results/friends-vision-2026-12-29.json)
+The [first Qwen4-35B-A3B Q4_K_M image trial](../tools/gpu_bench/results/friends-qwen4-cold-2026-12-29.json)
+reached readiness in 359.62 s with 16/16/8 blocks, three 2,048-token
+slots and a Q8 projector. The engine reported all 41 layers offloaded
+but the first image response stream was incomplete. We excluded it
+from quality and speed measurements. Qwen4 kept part of the model on
+disk. Its 19,861.46 MiB of GPU weight buffers fit on the largest
+physical card, even though they exceeded any one configured budget.
+
+Two earlier image tests were incomplete. The [three-way trial](../tools/gpu_bench/results/friends-vision-2026-12-29.json)
 reached warm-up before the readiness deadline. In the
 [US–Europe trial](../tools/gpu_bench/results/friends-pair-2026-12-29.json)
 the model loaded in 101.60 seconds and the remote worker hit its time

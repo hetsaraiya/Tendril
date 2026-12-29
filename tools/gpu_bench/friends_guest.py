@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -10,11 +11,36 @@ from pathlib import Path
 import friends_run as run
 import worker
 
+# First worker's expected blocks under the pinned three-person budgets.
+# Never take executable arguments or cache paths from the host.
+EARLY = {"bolt74_iq3": (0, 41), "qwen4": (0, 16)}
 
-def join_round(node, timeout, turn=0, *, other_than=None):
+
+def prepare_member(node, case):
+    """Do the slow public download before the group allocates its final GPU."""
+    source = run.pinned_source(worker.MANIFEST["models"][case])
+    lo, hi = EARLY[case]
+    budget = run.CAPACITY[case]["caps"][node.index]
+    start = time.monotonic()
+    proc = subprocess.run(
+        [node.binary, "prefetch", source, "--layers", f"{lo}-{hi - 1}", "--max-cache", budget, "--json"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, env=node.env, timeout=1300, check=True,
+    )
+    stats = json.loads(proc.stdout)
+    run.require(set(stats) == {"tensor_bytes", "fetched_bytes", "reused_bytes"} and
+                all(type(n) is int and n >= 0 for n in stats.values()) and
+                stats["tensor_bytes"] == stats["fetched_bytes"] > 0 and stats["reused_bytes"] == 0,
+                "expected an isolated empty cache")
+    stats.update(layers=[lo, hi], seconds=round(time.monotonic() - start, 3))
+    node.identity["prepared"] = stats
+    print("FRIENDS_PREPARED", stats["tensor_bytes"], stats["seconds"], flush=True)
+    return source
+
+
+def join_round(node, timeout, turn=0, *, other_than=None, vision=False):
     """Use the read-only member API to join an active three-client round."""
     until = time.monotonic() + timeout
-    previous = 3 * turn
+    previous = 3 * turn + int(vision)  # the Qwen4 host sends a text probe first
     while time.monotonic() < until:
         node.alive()
         try:
@@ -35,8 +61,8 @@ def join_round(node, timeout, turn=0, *, other_than=None):
             if d["status"] == "ready" and d["requests"] > previous:
                 run.require(d["requests"] <= previous + 2, "unexpected prior requests")
                 question = (1 + turn) % 3
-                answer = node.ask(question)
-                run.check_answer(answer, question)
+                answer = node.ask(question, vision=True) if vision else node.ask(question)
+                run.check_answer(answer, question, vision)
                 return {"index": 1, "turn": turn, "identity": node.snapshot(), "answers": [answer],
                         **({"deployment": d["id"]} if other_than is not None else {})}
         time.sleep(0.1)
@@ -58,7 +84,7 @@ def hardware_vendor():
 
 def main():
     config = json.loads(os.environ.pop("TENDRIL_ROUND"))
-    # The worker only downloads public, pinned llama.cpp packages. Keep
+    # The worker downloads only public pinned files. Keep
     # environment credentials out of all Tendril/llama.cpp subprocesses.
     for key in list(os.environ):
         if key.startswith(("LIGHTNING_", "AWS_", "GOOGLE_", "HF_", "MODAL_", "AZURE_")):
@@ -73,8 +99,8 @@ def main():
         node = run.Node(stack, root, 1, binary, server, True)
         node.identity.update(provisioner="Lightning AI", cloud=hardware_vendor())
         case = config.get("case", "")
-        run.require(case in ("", "bolt74_iq3"), "unexpected model")
-        source = run.pinned_source(worker.MANIFEST["models"][case]) if case else None
+        run.require(case in ("", "bolt74_iq3", "qwen4"), "unexpected model")
+        source = prepare_member(node, case) if case else None
         node.start(config["relay"], config["auth"], config["invite"], case=case, prefetch=source)
         compare = config.get("compare", False)
         previous = ""
@@ -86,7 +112,7 @@ def main():
                 previous = result["deployment"]
                 result["turn"] = turn
             else:
-                result = join_round(node, 1500 if case and not turn else 360, turn)
+                result = join_round(node, 1630 if case and not turn else 360, turn, vision=case == "qwen4")
             # Keep records short enough for the provider's log line limit.
             print("FRIENDS_GUEST", json.dumps(result, separators=(",", ":")), flush=True)
         # Other streams still need this shard. Wait for the host to end

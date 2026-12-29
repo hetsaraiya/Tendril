@@ -62,6 +62,12 @@ def summarize(record):
     if "provisioners" in record:
         result["provisioners"] = record["provisioners"]
         result["clouds"] = [m["identity"]["cloud"].removeprefix("CLOUD_PROVIDER_") for m in nodes]
+    if "prepared" in nodes[1]["identity"]:
+        result["prepared_before_join"] = nodes[1]["identity"]["prepared"]
+    if "wan_files" in record:
+        result["wan_files"] = record["wan_files"]
+    if "text_probe" in record:
+        result["initial_text_s"] = record["text_probe"]["wall_s"]
     if "control" in record:
         result["matches_control"] = matches_control(record)
         require(result["matches_control"] == record["matches_control"], "inconsistent control result")

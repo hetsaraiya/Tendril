@@ -1,0 +1,95 @@
+{
+  "admitted_s": 278.581,
+  "case": "qwen4",
+  "detail": "incomplete streamed chat",
+  "elapsed_s": 834.124,
+  "error": "RuntimeError",
+  "layout": {
+    "buffers": [
+      "0.11.360.892 I load_tensors: offloaded 41/41 layers to GPU",
+      "0.11.360.904 I load_tensors:        CUDA0 model buffer size =  4386.69 MiB",
+      "0.11.360.906 I load_tensors: RPC0[127.0.0.1:36935] model buffer size =  7748.09 MiB",
+      "0.11.360.907 I load_tensors: RPC0[127.0.0.1:62055] model buffer size =  7726.68 MiB",
+      "1.58.463.941 I llama_kv_cache:      CUDA0 KV buffer size =    24.00 MiB",
+      "1.58.592.029 I llama_kv_cache: RPC0[127.0.0.1:36935] KV buffer size =    48.00 MiB",
+      "1.58.749.378 I llama_kv_cache: RPC0[127.0.0.1:62055] KV buffer size =    48.00 MiB",
+      "1.59.063.264 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+      "1.59.191.135 I llama_kv_cache: RPC0[127.0.0.1:36935] KV buffer size =    12.00 MiB",
+      "1.59.347.395 I llama_kv_cache: RPC0[127.0.0.1:62055] KV buffer size =    12.00 MiB",
+      "2.12.986.111 I sched_reserve: RPC0[127.0.0.1:36935] compute buffer size =    45.41 MiB",
+      "2.12.986.126 I sched_reserve: RPC0[127.0.0.1:62055] compute buffer size =    48.83 MiB",
+      "2.12.986.127 I sched_reserve:      CUDA0 compute buffer size =    48.69 MiB",
+      "4.47.183.555 I mtmd_context:      CUDA0 compute buffer size =   248.10 MiB"
+    ],
+    "context": 2048,
+    "files": {
+      "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
+      "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf": "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634",
+      "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7",
+      "mmproj-Qwen4-35B-A3B-Q8_0.gguf": "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491"
+    },
+    "load_s": 359.621,
+    "model": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+    "model_sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
+    "projector_sha256": "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491",
+    "slots": 3,
+    "stages": [
+      {
+        "backend": "CUDA",
+        "layers": [
+          0,
+          16
+        ],
+        "machine": "east",
+        "memory_free": 10737418240,
+        "memory_needed": 9498820249,
+        "weight_bytes": 8124453888
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          16,
+          32
+        ],
+        "machine": "west",
+        "memory_free": 10737418240,
+        "memory_needed": 9475251865,
+        "weight_bytes": 8102007808
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          32,
+          40
+        ],
+        "machine": "host",
+        "memory_free": 8589934592,
+        "memory_needed": 7381137006,
+        "weight_bytes": 5754308128
+      }
+    ],
+    "vision": true,
+    "weights": 21980769824
+  },
+  "no_warmup": false,
+  "participants": 3,
+  "prefetch": true,
+  "ready_links": [
+    {
+      "connection": "relay",
+      "name": "west",
+      "received_bytes": 1645638,
+      "rtt_ms": 78.476,
+      "sent_bytes": 482035802
+    },
+    {
+      "connection": "relay",
+      "name": "east",
+      "received_bytes": 1236009,
+      "rtt_ms": 64.06,
+      "sent_bytes": 486995757
+    }
+  ],
+  "series": true,
+  "verified": false
+}

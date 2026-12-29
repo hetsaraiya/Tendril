@@ -207,6 +207,40 @@ and A10 have 810- and 360-second timeouts. Keep the local controller
 running. After interruption, check both services for outstanding jobs
 and remove any temporary upload for this run.
 
+### Large models across two providers
+
+These trials use the same authenticated operator setup. The L4 first
+runs `tendril prefetch` on its own disk. It downloads only eligible
+tensors in the initial block range, then joins with the same pinned
+source. The coordinator requests an A10 only after the L4 joins.
+The offline checks compare the prepared range, payload and final cache
+with the live placement. No provider API credentials go to a peer.
+
+Use the [two patched host libraries](../llama_rpc/README.md#build-and-check)
+from the Linux x86-64 build. To use the stock client, omit `--wan` and
+unset `BENCH_WAN`. The optional `BENCH_A10_REGION=us-west` restricts
+the A10 alone to the western US and incurs the higher
+[narrow region rate](https://modal.com/docs/guide/region-selection).
+Omit that variable to allow the whole US. Neither option guarantees
+the requested cloud. The trial rejects an A10G on AWS or a T4 on GCP.
+
+```bash
+export BENCH_WAN="$work/compare/wan"
+export BENCH_A10_REGION=us-west
+BENCH_FRIENDS=lightning-bolt modal run tools/gpu_bench/friends_app.py \
+  --lightning --series --case bolt74_iq3 --prefetch --wan
+BENCH_FRIENDS=lightning-qwen4 modal run tools/gpu_bench/friends_app.py \
+  --lightning --series --case qwen4 --prefetch --vision --wan
+```
+
+Run one at a time. Each can use a T4 for up to 3,390 seconds and an
+A10 for up to 1,920 seconds. The Lightning job command has a 1,920-second
+timeout, excluding provider startup. The host verifies the active
+executable and libraries before chat. Each series attempts seven
+three-person rounds within its time limits. Check the reported
+`overlapping_rounds` before quoting the number of replies. The Qwen4
+trial records a separate text probe before the first image round.
+
 ### Compare two RPC clients on the same three GPUs
 
 Use the [pinned b13733 build](../llama_rpc/README.md#build-and-check)

@@ -1,0 +1,226 @@
+{
+  "admitted_s": 507.505,
+  "case": "bolt74_iq3",
+  "elapsed_s": 983.446,
+  "layout": {
+    "buffers": [
+      "0.17.351.642 I load_tensors: offloaded 89/89 layers to GPU",
+      "0.17.351.657 I load_tensors:        CUDA0 model buffer size =  5501.27 MiB",
+      "0.17.351.658 I load_tensors: RPC0[127.0.0.1:48021] model buffer size = 12077.52 MiB",
+      "0.17.351.659 I load_tensors: RPC0[127.0.0.1:58615] model buffer size = 12092.70 MiB",
+      "2.07.725.092 I llama_kv_cache:      CUDA0 KV buffer size =     6.00 MiB",
+      "2.07.870.564 I llama_kv_cache: RPC0[127.0.0.1:48021] KV buffer size =    24.00 MiB",
+      "2.07.961.047 I llama_kv_cache: RPC0[127.0.0.1:58615] KV buffer size =    18.00 MiB",
+      "2.26.803.079 I sched_reserve: RPC0[127.0.0.1:48021] compute buffer size =    60.23 MiB",
+      "2.26.803.122 I sched_reserve: RPC0[127.0.0.1:58615] compute buffer size =    60.23 MiB",
+      "2.26.803.123 I sched_reserve:      CUDA0 compute buffer size =    56.35 MiB"
+    ],
+    "context": 2048,
+    "files": {
+      "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5"
+    },
+    "load_s": 308.752,
+    "model": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf",
+    "model_sha256": "ab8be730b85721d32aca61a81252cc95e682efd93cb8363fee425e4a90bc5cf5",
+    "projector_sha256": null,
+    "slots": 3,
+    "stages": [
+      {
+        "backend": "CUDA",
+        "layers": [
+          0,
+          41
+        ],
+        "machine": "east",
+        "memory_free": 14911799296,
+        "memory_needed": 14655777952,
+        "weight_bytes": 12664187520
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          41,
+          77
+        ],
+        "machine": "west",
+        "memory_free": 14911799296,
+        "memory_needed": 14672495766,
+        "weight_bytes": 12680109248
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          77,
+          88
+        ],
+        "machine": "host",
+        "memory_free": 8589934592,
+        "memory_needed": 7877723132,
+        "weight_bytes": 6208897216
+      }
+    ],
+    "vision": false,
+    "weights": 31553193984
+  },
+  "no_warmup": false,
+  "nodes": [
+    {
+      "answers": [
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 95.0395,
+          "question": 0,
+          "sent": 1798544238.1077,
+          "tokens": 2,
+          "wall_s": 119.0524
+        }
+      ],
+      "identity": {
+        "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+        "cloud": "CLOUD_PROVIDER_AWS",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "Tesla T4",
+          "total": 15360,
+          "used": 3
+        },
+        "links": [
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 2491835,
+            "rtt_ms": 39.909,
+            "sent_bytes": 280781327
+          },
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 3452863,
+            "rtt_ms": 71.223,
+            "sent_bytes": 292741841
+          }
+        ],
+        "memory_used_mib": 5759,
+        "node": "host",
+        "provisioner": "Modal",
+        "region": "us-west",
+        "region_id": null,
+        "requests": 3
+      },
+      "index": 0
+    },
+    {
+      "answers": [
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 119.031,
+          "question": 1,
+          "sent": 1798544238.1694,
+          "tokens": 2,
+          "wall_s": 121.568
+        }
+      ],
+      "identity": {
+        "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+        "cached_bytes": 12398837760,
+        "cloud": "GCP",
+        "direct_tensors": 118,
+        "gpu": {
+          "driver": "595.91.07",
+          "name": "NVIDIA L4",
+          "total": 23034,
+          "used": 0
+        },
+        "memory_used_mib": 12640,
+        "node": "east",
+        "placement_source": "system vendor",
+        "prepared": {
+          "fetched_bytes": 12398837760,
+          "layers": [
+            0,
+            41
+          ],
+          "reused_bytes": 0,
+          "seconds": 36.804,
+          "tensor_bytes": 12398837760
+        },
+        "provisioner": "Lightning AI",
+        "region": null,
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+        ]
+      },
+      "index": 1
+    },
+    {
+      "answers": [
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 119.0724,
+          "question": 2,
+          "sent": 1798544238.1077,
+          "tokens": 2,
+          "wall_s": 121.6101
+        }
+      ],
+      "identity": {
+        "binary": "90677cfb1e7ac8084ff078a8f0e8738cc7a03459777ce441199068f282cbb60d",
+        "cached_bytes": 12421734400,
+        "cloud": "CLOUD_PROVIDER_OCI",
+        "direct_tensors": 106,
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA A10",
+          "total": 23028,
+          "used": 4
+        },
+        "memory_used_mib": 12661,
+        "node": "west",
+        "provisioner": "Modal",
+        "region": "us-west",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA A10 (22609 MiB, 22374 MiB free)"
+        ]
+      },
+      "index": 2
+    }
+  ],
+  "participants": 3,
+  "prefetch": true,
+  "provisioners": [
+    "Modal",
+    "Lightning AI",
+    "Modal"
+  ],
+  "ready_links": [
+    {
+      "connection": "relay",
+      "name": "west",
+      "received_bytes": 885730,
+      "rtt_ms": 40.86,
+      "sent_bytes": 271425780
+    },
+    {
+      "connection": "relay",
+      "name": "east",
+      "received_bytes": 1762361,
+      "rtt_ms": 72.233,
+      "sent_bytes": 284453151
+    }
+  ],
+  "series": true,
+  "verified": true,
+  "wan_files": {
+    "libggml-rpc.so": "d19d65f3c1be24049816eab7fbe759acfd7c29546b2ad201c7dd50b2a50d3c80",
+    "libllama.so.1": "c50d0611d5b14ef782f1bfaa66b93de0f972241b4aa42b31f191e06ce83b18a4",
+    "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+  }
+}
