@@ -332,6 +332,13 @@ impl Member {
         Ok(self.chat.local_addr()?.port())
     }
 
+    /// Keep this future before moving the member into an agent. Await it
+    /// on exit so the peer sees a QUIC close instead of a heartbeat timeout.
+    pub fn shutdown(&self) -> impl std::future::Future<Output = ()> + 'static {
+        let endpoint = self.endpoint.clone();
+        async move { endpoint.close().await }
+    }
+
     pub(crate) async fn connect(&self) -> Result<(wire::Conn, Connection)> {
         let conn = timeout(
             CONNECT,

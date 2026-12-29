@@ -91,6 +91,40 @@ excluding the initial unload. These are functional recovery tests on
 one CPU machine. The text-only LFM3-VL test used the same network
 delay with a 960 MiB planning limit on each participant.
 
+The [first-load checks](results/friends-startup-recovery-cpu.jsonl)
+interrupt a SmolLM2 transfer after the host has sent at least 1 MiB and
+before the model is ready. `join` stops a member process. `network` takes
+down its link on the disposable router while leaving the member running.
+Both members use `--resume` so the test can compare the identities before
+and after recovery.
+
+```bash
+for outage in join network; do
+    for mode in --recover --auto-recover; do
+        python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$smol" \
+            --delay-ms 8 --measure-server "$(command -v llama-server)" \
+            "$mode" --drop-during-load "$outage"
+    done
+done
+```
+
+Every run uses three 512-token slots, a 2 GiB budget per machine, 8 and
+16 ms of added one-way delay, and greedy decoding with seed 17. After
+two rounds of three simultaneous questions, the test stops the member
+again and repeats the questions after it returns. Both outages must
+produce HTTP 503 on the other member. Times to readiness start when
+the link is restored or the member restarts, excluding the manual
+unload. Automatic recovery includes a six-second wait on the first
+attempt and 15 seconds on the second. These CPU tests count the host
+actions needed for recovery. Each interruption took two host commands
+in manual mode and zero in automatic mode. All 36 replies matched
+across the four runs. Timings vary with CPU load.
+
+The fifth run repeated the automatic link test with the installed WAN
+client. All nine answers matched. The harness checks the mapped
+libraries after each reload. To reproduce this run after `setup --wan`,
+use `--installed-wan` in place of `--measure-server` and its path.
+
 For the [CPU warm-up experiment](results/friends-warmup-cpu.jsonl), run
 the following once per setting in order on, off, off, on, on, off, off,
 on. Append `--skip-warmup` for off. The three clients ask the same prompts

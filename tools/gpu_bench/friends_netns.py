@@ -231,7 +231,7 @@ def run(args, root, stack):
                 opts.append("--auto-recover")
         else:
             opts = [str(args.binary), "join", "--invite-file", str(invite)]
-            if args.auto_recover:
+            if args.auto_recover or args.drop_during_load:
                 opts.append("--resume")
             if args.verify_prepared:
                 # These networks have no route to the model repository.
@@ -256,10 +256,87 @@ def run(args, root, stack):
             assert invite.stat().st_mode & 0o077 == 0
         return child
 
+    def admin(*options):
+        subprocess.run(
+            [*ns[0], str(args.binary), *options, "--url", f"http://127.0.0.1:{PORT}"],
+            check=True, env=dict(os.environ, TENDRIL_TOKEN=token), stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, timeout=60,
+        )
+
+    def interrupt(model, *, cut_link=False):
+        leaving = time.monotonic()
+        if cut_link:
+            # The router lives inside this test's disposable network namespace.
+            # Leave the original join process running through a silent outage.
+            command("ip", "link", "set", "uplink2", "down")
+        else:
+            stop(processes[-1])
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            _, view = request(ns[0], "/api/status")
+            if view["deployments"][0]["status"] == "failed" and len(view["machines"]) == 2:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("host did not report a disconnected worker")
+        assert request(ns[1], "/v1/chat/completions", {"model": model["name"]})[0] == 503
+        return round(time.monotonic() - leaving, 4)
+
+    def reconnect(previous, *, cut_link=False):
+        if args.recover:
+            admin("unload")
+            assert not request(ns[0], "/api/status")[1]["deployments"]
+        started_again = time.monotonic()
+        if cut_link:
+            command("ip", "link", "set", "uplink2", "up")
+        else:
+            processes[-1] = start(2)
+        deadline = time.monotonic() + 45
+        while len(request(ns[0], "/api/status")[1]["machines"]) != 3:
+            if processes[-1].poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("returning member did not reconnect")
+            time.sleep(0.15)
+        if args.recover:
+            admin("load", str(args.model), "--yes", *(["--text-only"] if args.text_only else []))
+        state = ready(processes, ns[0], time.monotonic() + 180, recovering=args.auto_recover)
+        [reloaded] = state["deployments"]
+        assert reloaded["id"] != previous["id"] and reloaded["name"] == previous["name"]
+        assert len(reloaded["plan"]["stages"]) == 3
+        assert all(s["memory_needed"] <= s["memory_free"] for s in reloaded["plan"]["stages"])
+        return state, round(time.monotonic() - started_again, 4)
+
     started = time.monotonic()
     for i in range(3):
         processes.append(start(i))
-    state = ready(processes, ns[0], time.monotonic() + (690 if args.upload_mbps else 180))
+    if args.drop_during_load:
+        # Interrupt an actual upload, after both workers started. Never count
+        # a disconnect after readiness as a successful startup test.
+        while time.monotonic() - started < 90:
+            _, initial = request(ns[0], "/api/status")
+            if initial["deployments"]:
+                [loading] = initial["deployments"]
+                if loading["status"] != "loading":
+                    raise RuntimeError("missed the first load")
+                sent = sum(m["sent_bytes"] for m in initial["machines"] if not m["local"])
+                if sent >= 1 << 20:
+                    break
+            time.sleep(0.05)
+        else:
+            raise TimeoutError("no model transfer")
+        cut_link = args.drop_during_load == "network"
+        loss_s = interrupt(loading, cut_link=cut_link)
+        if " is ready (" in (root / "0.log").read_text(errors="replace"):
+            raise RuntimeError("model became ready before disconnect")
+        print("Interrupted first load after", sent, "bytes", file=sys.stderr, flush=True)
+        state, elapsed = reconnect(loading, cut_link=cut_link)
+        assert {m["key"] for m in initial["machines"]} == {m["key"] for m in state["machines"]}
+        assert processes[-1].poll() is None
+        prep.update(startup_drop_bytes=sent, startup_restart_to_ready_s=elapsed,
+                    startup_host_commands=0 if args.auto_recover else 2, startup_outage_http=503,
+                    startup_drop_to_503_s=loss_s, interruption=args.drop_during_load,
+                    binary_sha256=digest(args.binary))
+    else:
+        state = ready(processes, ns[0], time.monotonic() + (690 if args.upload_mbps else 180))
     loaded = time.monotonic()
     model = state["deployments"][0]
     assert len(model["plan"]["stages"]) == 3 and model["plan"]["concurrency"] == 3
@@ -359,42 +436,14 @@ def run(args, root, stack):
                 color, text, result["choices"][0].get("finish_reason"), result.get("usage")
             )
             visual.append(color)
-    stop(processes[-1])
-    deadline = time.monotonic() + 45
-    while time.monotonic() < deadline:
-        _, view = request(ns[0], "/api/status")
-        if view["deployments"][0]["status"] == "failed" and len(view["machines"]) == 2:
-            break
-        time.sleep(0.2)
-    else:
-        raise RuntimeError("host did not report a disconnected worker")
-    assert request(ns[1], "/v1/chat/completions", {"model": model["name"]})[0] == 503
+    loss_s = interrupt(model)
+    if args.drop_during_load:
+        timing["stop_to_503_s"] = loss_s
     resumed = None
     if args.recover or args.auto_recover:
-        def admin(*options):
-            subprocess.run(
-                [*ns[0], str(args.binary), *options, "--url", f"http://127.0.0.1:{PORT}"],
-                check=True, env=dict(os.environ, TENDRIL_TOKEN=token), stdout=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL, timeout=60,
-            )
-
-        if args.recover:
-            admin("unload")
-            assert not request(ns[0], "/api/status")[1]["deployments"]
-        started_again = time.monotonic()
-        processes[-1] = start(2)
-        deadline = time.monotonic() + 45
-        while len(request(ns[0], "/api/status")[1]["machines"]) != 3:
-            if processes[-1].poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("returning member did not reconnect")
-            time.sleep(0.15)
-        if args.recover:
-            admin("load", str(args.model), "--yes", *(["--text-only"] if args.text_only else []))
-        reloaded = ready(processes, ns[0], time.monotonic() + 180, recovering=args.auto_recover)["deployments"][0]
-        assert len(reloaded["plan"]["stages"]) == 3 and reloaded["name"] == model["name"]
+        _, elapsed = reconnect(model)
         timing.update(recovery="auto" if args.auto_recover else "manual", host_commands=0 if args.auto_recover else 2,
-                      restart_to_ready_s=round(time.monotonic() - started_again, 4))
-        assert all(s["memory_needed"] <= s["memory_free"] for s in reloaded["plan"]["stages"])
+                      restart_to_ready_s=elapsed)
         check_networks()
         before = answers.copy()
         with concurrent.futures.ThreadPoolExecutor(3) as workers:
@@ -439,6 +488,8 @@ def main():
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--recover", action="store_true", help="unload, rejoin, reload and chat again")
     recovery.add_argument("--auto-recover", action="store_true", help="restart one join and wait for automatic reload")
+    parser.add_argument("--drop-during-load", choices=("join", "network"),
+                        help="interrupt the first SmolLM2 upload by stopping a join or cutting its link")
     server = parser.add_mutually_exclusive_group()
     server.add_argument("--measure-server", type=Path, help="path to CPU llama-server for paired SmolLM2 trials")
     server.add_argument("--installed-wan", action="store_true", help="exercise tendril setup --wan")
@@ -448,6 +499,8 @@ def main():
     mode.add_argument("--vision", action="store_true", help="send a different color to each chat endpoint")
     parser.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.drop_during_load and not ((args.auto_recover or args.recover) and (args.measure_server or args.installed_wan)):
+        parser.error("--drop-during-load needs a measured SmolLM2 run with --recover or --auto-recover")
     if (args.prepared or args.verify_prepared or args.upload_mbps is not None) and not (
             args.prepared and args.installed_wan and args.vision and args.max_memory == "2GiB"
             and not (args.recover or args.auto_recover or args.require_pooled)

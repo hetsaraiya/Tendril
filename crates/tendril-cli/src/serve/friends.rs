@@ -220,9 +220,14 @@ pub(super) fn join(a: JoinArgs, max_memory: Option<Bytes>) -> Result<()> {
         println!("Only join a trusted host. It receives your prompts. Large weight tensors may stay cached here.");
         println!("Ctrl+C stops sharing this machine and interrupts the group model.");
         let source = a.prefetch.map(|s| s.for_host(a.wan));
-        tokio::select! {
-            r = agent::run_member_with_source(opts, agent_printer(""), member, source) => r,
+        let shutdown = member.shutdown();
+        let session = agent::run_member_with_source(opts, agent_printer(""), member, source);
+        tokio::pin!(session);
+        let result = tokio::select! {
+            r = &mut session => r,
             _ = tokio::signal::ctrl_c() => Ok(()),
-        }
+        };
+        shutdown.await;
+        result
     })
 }

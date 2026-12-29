@@ -431,18 +431,37 @@ host session and member name. Keep it private. A replacement machine
 with just the name and invitation cannot trigger a reload. If the key is
 lost, use the manual unload and load steps above.
 
-After a previously ready model loses a member, the group must be complete
-and stable for six seconds. Each machine checks its available memory
-again and the host recalculates placement. The host compares model
-metadata and local file sizes and modification times. Pin remote model
-revisions to avoid changes under a moving branch. Recovery does not hash
-the entire local model.
+This also covers a friend dropping out while the model loads for the
+first time. If their connection breaks during a weight transfer, the
+engine can fail before the host notices the disconnect. Once the host
+engine has started, a departure within 60 seconds of that failure can
+trigger recovery. An engine error on its own does not trigger an initial
+retry. A failed worker setup before the host engine starts still needs
+the host's attention.
+
+The original group must be complete and stable for six seconds. Each
+machine checks its available memory again and the host recalculates
+placement. The host compares model metadata and local file sizes and
+modification times. Pin remote model revisions to avoid changes under
+a moving branch. Recovery does not hash the entire local model.
 
 Recovery retries after 15 and 45 seconds and stops after three attempts.
 Ten minutes of uninterrupted service restores the retry allowance.
 Removing a member or unloading the model cancels automatic recovery.
 Requests made during an outage can fail with HTTP 503. Clients must
 resend interrupted prompts. A host restart still requires a new invitation.
+On a normal Ctrl+C, the member signals the host before exiting. A
+silent network outage can take longer to detect.
+
+In [five Linux CPU checks](../tools/gpu_bench/results/friends-startup-recovery-cpu.jsonl),
+we stopped a member process or cut its network link during the first
+SmolLM2 load, then stopped it again after two rounds of chat. All
+45 answers matched. Automatic recovery needed zero host commands
+per interruption. Manual recovery needed two. With the optional WAN
+client, the host noticed the outage after 28.6 seconds and the model
+was ready 12.2 seconds after the link returned. These were simulated
+links on one machine. Recovery time on a large model depends on how
+much data must be transferred again.
 
 ## Evidence
 

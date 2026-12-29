@@ -848,7 +848,8 @@ impl Pool {
                 let why = format!("{name} left the cluster");
                 let serving = {
                     let mut st = d.state.lock().unwrap();
-                    st.recovery.member_lost();
+                    let server_started = st.roles.iter().any(|r| r.serves_api && r.ports.is_some());
+                    st.recovery.member_lost(server_started);
                     st.remove_replicas(|r| r.machine == key, &why)
                 };
                 if serving {

@@ -31,6 +31,11 @@ For a text chat without a vision projector, add `--text-only` to both
 Tendril checks free memory, context, temporary buffers and a margin before
 starting. On Apple Silicon, set a single budget for unified memory.
 
+For [automatic recovery](docs/friends.md#reload-automatically-when-a-friend-comes-back),
+add `--auto-recover` on the host and `--resume` on both members from
+their first join. If a friend disconnects during loading or chat, the host
+can reload once the same group returns. Resend any interrupted prompts.
+
 For slow network links, the host can opt into [the WAN client](docs/friends.md#reduce-the-wait-for-a-new-prompt)
 with `tendril setup --wan` and `tendril serve --friends 3 --wan …`.
 In a [controlled three-network trial](docs/friends.md#time-to-first-token-on-three-networks)

@@ -95,7 +95,7 @@ pub(super) struct Recovery {
     retrying: bool,
     ready: Option<Instant>,
     failed: Option<Instant>,
-    /// Someone left while the model was ready (or right after it broke).
+    /// Someone left while the group was loading or serving the model.
     lost: bool,
     /// The host has to act.
     held: bool,
@@ -116,9 +116,15 @@ impl Recovery {
         }
     }
 
-    pub fn member_lost(&mut self) {
-        self.lost |=
-            self.ready.is_some() && self.failed.is_none_or(|t| t.elapsed() <= CRASH_WINDOW);
+    pub fn member_lost(&mut self, server_started: bool) {
+        // A missing peer interrupts even the first load. While sending
+        // weights, the host engine can notice a broken RPC stream before
+        // the control connection times out. Only allow that grace period
+        // once the server actually started. A failed worker setup followed
+        // by someone leaving must not trigger another download.
+        self.lost |= self.failed.is_none_or(|t| {
+            (self.ready.is_some() || server_started) && t.elapsed() <= CRASH_WINDOW
+        });
     }
 
     pub fn hold(&mut self) {
@@ -359,6 +365,7 @@ mod tests {
         detects: AtomicUsize,
         broken: AtomicBool,
         silent: AtomicBool,
+        loading: AtomicBool,
     }
 
     fn write_model(path: &Path, layers: u32) {
@@ -472,6 +479,9 @@ mod tests {
                             say(RoleState::Started {
                                 ports: vec![(String::new(), 9)],
                             });
+                            if key == "local" && agents.loading.load(SeqCst) {
+                                continue;
+                            }
                             say(RoleState::Ready);
                         }
                         _ => {}
@@ -642,7 +652,57 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_departure_from_a_ready_model_counts() {
+    async fn an_interrupted_first_load_needs_the_same_group_and_fresh_checks() {
+        for rpc_failed_first in [false, true] {
+            let lab = Lab::new().await;
+            lab.supervise();
+            lab.agents.loading.store(true, SeqCst);
+            lab.pool.load(&lab.request()).await.unwrap();
+            lab.wait("server loading", || lab.starts() == 3).await;
+            let dep = lab.dep();
+            assert_eq!(dep.status(), Status::Loading);
+            if rpc_failed_first {
+                let host = dep.roles.iter().find(|r| r.serves_api).unwrap();
+                lab.pool.role_update(
+                    "local",
+                    &dep.id,
+                    &host.id,
+                    RoleState::Failed {
+                        error: "lost RPC stream".into(),
+                        log: vec![],
+                    },
+                );
+                assert!(!dep.recoverable(), "an engine error alone cannot restart");
+            }
+            lab.leave("k2");
+            assert_eq!(dep.status(), Status::Failed);
+            assert!(dep.recoverable());
+            lab.join("new-key", "bo");
+            assert!(lab.pool.next_recovery(&FAST).is_none());
+            lab.leave("new-key");
+            lab.agents.loading.store(false, SeqCst);
+            lab.join("k2", "bo");
+            lab.ready("d2").await;
+            assert_eq!((lab.starts(), lab.agents.detects.load(SeqCst)), (6, 3));
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_before_the_host_starts_is_distinct_from_a_failed_setup() {
+        let mut r = Recovery::default();
+        r.member_lost(false);
+        assert!(r.lost);
+        let mut r = Recovery::default();
+        r.failed();
+        r.member_lost(false);
+        assert!(!r.lost);
+        r.failed = Instant::now().checked_sub(CRASH_WINDOW * 2);
+        r.member_lost(true);
+        assert!(!r.lost);
+    }
+
+    #[tokio::test]
+    async fn unrelated_failures_do_not_trigger_recovery() {
         let crash = |lab: &Lab| {
             let state = RoleState::Exited {
                 code: Some(1),

@@ -411,6 +411,45 @@ class FriendsEvidence(unittest.TestCase):
         for baseline, wan in ((rows[1], rows[0]), (rows[2], rows[3])):
             self.assertLess(wan["host_sent_at_ready"], 0.27 * baseline["host_sent_at_ready"])
 
+    def test_startup_interruptions_require_a_recovery_mode_and_a_measured_model(self):
+        script = Path(__file__).with_name("friends_netns.py")
+        for options in ([], ["--installed-wan"], ["--recover"], ["--auto-recover"]):
+            with self.subTest(options):
+                result = subprocess.run([sys.executable, script, "unused", "--drop-during-load", "network", *options],
+                                        check=False, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--drop-during-load needs a measured SmolLM2 run", result.stderr)
+
+    def test_interrupted_first_load_and_subsequent_restart(self):
+        path = RESULTS / "friends-startup-recovery-cpu.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        controls = [(how, mode, False) for how in ("join", "network") for mode in ("manual", "auto")]
+        self.assertCountEqual([(r["interruption"], r["recovery"], "wan_files" in r) for r in rows],
+                              controls + [("network", "auto", True)])
+        reference = json.loads((RESULTS / "friends-uplink-40mbit-cpu.jsonl").read_text().splitlines()[0])
+        for r in rows:
+            with self.subTest(outage=r["interruption"], mode=r["recovery"], wan="wan_files" in r):
+                if "wan_files" in r:
+                    self.assertEqual(r["wan_files"], reference["wan_files"])
+                self.assertEqual(r["networks"], 3)
+                self.assertTrue(r["cpu_only"] and r["loopback_only"] and r["udp_only"] and r["warmup"])
+                self.assertEqual(r["binary_sha256"], rows[0]["binary_sha256"])
+                self.assertEqual(r["model_sha256"], friends.SLM["sha256"])
+                self.assertEqual(r["delay_ms"], [8, 16])
+                self.assertEqual(r["budget_bytes"], [2 << 30] * 3)
+                self.assertEqual(r["layers"], [[0, 8], [8, 22], [22, 30]])
+                self.assertGreaterEqual(r["startup_drop_bytes"], 1 << 20)
+                self.assertEqual((r["startup_outage_http"], r["lost_member_http"]), (503, 503))
+                commands = 0 if r["recovery"] == "auto" else 2
+                self.assertEqual((r["startup_host_commands"], r["host_commands"]), (commands, commands))
+                for key in ("startup_drop_to_503_s", "startup_restart_to_ready_s", "stop_to_503_s", "restart_to_ready_s"):
+                    self.assertGreater(r[key], 0)
+                self.assertEqual(r["chats"], [8, 8, 8])
+                self.assertEqual(r["recovered_chats"], r["chats"])
+                self.assertEqual(r["answers"], rows[0]["answers"])
+                self.assertEqual(len(r["answers"]), 3)
+                self.assertTrue(all(friends.correct(answer, i, False) for i, answer in enumerate(r["answers"])))
+
     def test_shared_uplink_requires_the_controlled_vision_workload(self):
         script = Path(__file__).with_name("friends_netns.py")
         flags = ["--installed-wan", "--vision", "--prepared", "wan", "--upload-mbps"]
