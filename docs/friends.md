@@ -208,6 +208,38 @@ QUIC sessions terminate on the participants' machines.
   quantization, a different host, `--context 1024`, `--concurrency 1`
   or omitting the projector can help. Recheck the plan before loading.
 
+### Reload automatically when a friend comes back
+
+Add `--auto-recover` to the host command. Each friend who may restart
+their process should use `--resume` from the **first** join onward.
+For example, use the following on the host and one member respectively.
+
+```bash
+tendril serve --friends 3 --auto-recover --name air --max-memory 8GiB "$model"
+tendril join --invite --resume --name east --max-memory 16GiB
+```
+
+The other friend should choose a different name. Use the same invitation
+and name when rejoining. An uninterrupted join process reconnects with
+its existing identity. With `--resume`, Tendril saves a private key under
+the user's configuration directory in `tendril/friends`, scoped to this
+host session and member name. Keep it private. A replacement machine
+with just the name and invitation cannot trigger a reload. If the key is
+lost, use the manual unload and load steps above.
+
+After a previously ready model loses a member, the group must be complete
+and stable for six seconds. Each machine checks its available memory
+again and the host recalculates placement. The host compares model
+metadata and local file sizes and modification times. Pin remote model
+revisions to avoid changes under a moving branch. Recovery does not hash
+the entire local model.
+
+Recovery retries after 15 and 45 seconds and stops after three attempts.
+Ten minutes of uninterrupted service restores the retry allowance.
+Removing a member or unloading the model cancels automatic recovery.
+Requests made during an outage can fail with HTTP 503. Clients must
+resend interrupted prompts. A host restart still requires a new invitation.
+
 ## Evidence
 
 ### Two services and three cloud networks

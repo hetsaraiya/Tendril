@@ -49,7 +49,22 @@ python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$vision"
   --delay-ms 1 --max-memory 960MiB --require-pooled --text-only --recover
 python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$vision" \
   --delay-ms 1 --max-memory 1200MiB --require-pooled --vision
+python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$vision" \
+  --delay-ms 1 --max-memory 960MiB --require-pooled --text-only --auto-recover
+python3 tools/gpu_bench/friends_netns.py --binary "$BENCH_BIN/tendril" "$smol" \
+  --delay-ms 1 --measure-server "$(command -v llama-server)" --auto-recover
 ```
+
+The [recovery checks](results/friends-recovery-2026-12-29.jsonl)
+stop one member, require HTTP 503 while it is away, then restart its
+join process. For the manual control use `--recover` in place of
+`--auto-recover`. In the SmolLM2 test the number of host commands
+fell from two to zero. All three answers matched before and after. Measured
+from restarting the member, automatic reload took 9.79 s including
+the six-second settling period. The scripted manual control took 3.02 s
+excluding the initial unload. These are functional recovery tests on
+one CPU machine. The text-only LFM3-VL test used the same network
+delay with a 960 MiB planning limit on each participant.
 
 For the [CPU warm-up experiment](results/friends-warmup-cpu.jsonl), run
 the following once per setting in order on, off, off, on, on, off, off,

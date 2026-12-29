@@ -32,6 +32,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, Notify};
 
 mod cuda;
+mod recovery;
 pub(crate) mod shared;
 
 /// What to load.
@@ -114,6 +115,8 @@ struct MachineEntry {
     local: bool,
     rtt_ms: Option<f64>,
     session: u64,
+    /// Engine checks answered since this session joined.
+    detected: u64,
     member: Option<iroh::endpoint::Connection>,
 }
 
@@ -304,6 +307,7 @@ struct DepState {
     reason: Option<String>,
     roles: Vec<RoleView>,
     api: Vec<ApiEndpoint>,
+    recovery: recovery::Recovery,
 }
 
 impl DepState {
@@ -348,6 +352,8 @@ pub struct Deployment {
     pub budgets: Vec<(String, u64)>,
     pub preview: PlanPreview,
     pub started: Instant,
+    /// What a shared model needs to be loaded again for the same people.
+    origin: recovery::Origin,
     state: Mutex<DepState>,
     /// Per-deployment hash seed. No prompt text or client keys are retained.
     affinity: RandomState,
@@ -677,6 +683,7 @@ impl Pool {
                     .map(|p| p.rtt().as_secs_f64() * 1000.0)
             }),
             session,
+            detected: 0,
             member: member.clone(),
         };
         // Reserve the host's seat even if its agent is still detecting hardware.
@@ -769,8 +776,15 @@ impl Pool {
                             .filter(|x| x.ready)
                             .map(|x| x.engine.clone())
                             .collect();
-                        if let Some(e) = self.machines.lock().unwrap().get_mut(&key) {
+                        if let Some(e) = self
+                            .machines
+                            .lock()
+                            .unwrap()
+                            .get_mut(&key)
+                            .filter(|e| e.session == session)
+                        {
                             e.engines = d;
+                            e.detected += 1;
                         }
                         self.bump();
                         self.event(
@@ -829,11 +843,11 @@ impl Pool {
         for d in deps {
             if d.roles.iter().any(|r| r.machine == key) {
                 let why = format!("{name} left the cluster");
-                let serving = d
-                    .state
-                    .lock()
-                    .unwrap()
-                    .remove_replicas(|r| r.machine == key, &why);
+                let serving = {
+                    let mut st = d.state.lock().unwrap();
+                    st.recovery.member_lost();
+                    st.remove_replicas(|r| r.machine == key, &why)
+                };
                 if serving {
                     self.event("warn", why, Some(&d.name));
                 } else {
@@ -937,6 +951,11 @@ impl Pool {
             reason: "removed from the cluster".into(),
             leave: true,
         });
+        // Sending someone away is a decision, not a dropped connection. Hold the
+        // list so a recovery can't swap in a deployment that misses this.
+        for d in self.deployments.lock().unwrap().iter() {
+            d.state.lock().unwrap().recovery.hold();
+        }
         self.machine_lost(&e.key, &e.profile.name);
         self.bump();
         self.event("info", format!("Removed {}", e.profile.name), None);
@@ -970,10 +989,15 @@ impl Pool {
 
     /// What loading `req` would do (nothing is started).
     pub async fn plan(&self, req: &LoadRequest) -> Result<PlanPreview> {
-        Ok(self.plan_full(req).await?.0)
+        Ok(self.plan_full(req, None).await?.0)
     }
 
-    async fn plan_full(&self, req: &LoadRequest) -> Result<Planned> {
+    /// `replacing` is a failed deployment whose memory the plan may reuse.
+    async fn plan_full(
+        &self,
+        req: &LoadRequest,
+        replacing: Option<&Arc<Deployment>>,
+    ) -> Result<Planned> {
         let engine = tendril_engines::get(&req.engine).with_context(|| {
             format!(
                 "unknown engine '{}' — one of: {}",
@@ -987,8 +1011,13 @@ impl Pool {
         })?;
         let info = engine.info();
         let version = self.version();
+        let others = || {
+            let mut deps = self.deployments();
+            deps.retain(|d| replacing.is_none_or(|old| !Arc::ptr_eq(d, old)));
+            deps
+        };
         if let Some(size) = self.participants {
-            shared::preflight(self, req, &info, size)?;
+            shared::preflight(req, &info, size, self.machine_count(), others().is_empty())?;
         }
         let default_conc = match info.tasks.first() {
             Some(Task::Chat) | None => self.opts.default_concurrency,
@@ -1021,7 +1050,7 @@ impl Pool {
         let concurrency = mreq.concurrency;
 
         // Machines, what they have free, and whether they can run the engine.
-        let deps = self.deployments();
+        let deps = others();
         let mut machines = Vec::new();
         let mut profiles: Vec<NodeProfile> = Vec::new();
         let mut rtts = Vec::new();
@@ -1512,6 +1541,18 @@ impl Pool {
 
     /// Load a model; returns its name. The model keeps loading in the background.
     pub async fn load(self: &Arc<Self>, req: &LoadRequest) -> Result<String> {
+        self.load_replacing(req, None).await
+    }
+
+    /// Load `req`, taking the place of a failed deployment if one is given.
+    /// Nothing is awaited after the swap, so dropping this future earlier
+    /// leaves the pool as it was.
+    async fn load_replacing(
+        self: &Arc<Self>,
+        req: &LoadRequest,
+        recovery: Option<(&Arc<Deployment>, &[u64])>,
+    ) -> Result<String> {
+        let replacing = recovery.map(|(old, _)| old);
         if self.stopping.load(Ordering::Relaxed) {
             bail!("the cluster is stopping");
         }
@@ -1519,7 +1560,7 @@ impl Pool {
         // free memory must not both be accepted.
         let _reserving = self.loading.lock().await;
         let (preview, model, roles, budgets, engine) = loop {
-            let planned = self.plan_full(req).await?;
+            let planned = self.plan_full(req, replacing).await?;
             let live = self.version();
             if req.expect_version.is_some_and(|v| v != live) {
                 return Err(PoolChanged.into());
@@ -1529,6 +1570,13 @@ impl Pool {
             }
             // A machine came or went while planning: plan again.
         };
+        let files = match self.participants {
+            Some(_) => recovery::file_stamps(&model),
+            None => vec![],
+        };
+        if let Some(old) = replacing {
+            old.origin.check_model(&old.model, &model, &files)?;
+        }
         if !preview.fits {
             bail!(
                 "{}",
@@ -1580,22 +1628,60 @@ impl Pool {
             budgets,
             preview: preview.clone(),
             started: Instant::now(),
+            origin: recovery::Origin {
+                request: LoadRequest {
+                    // Consent to one plan, already checked above.
+                    expect_version: None,
+                    ..req.clone()
+                },
+                members: names,
+                files,
+            },
             affinity: RandomState::new(),
             state: Mutex::new(DepState {
                 status: Status::Loading,
                 reason: None,
                 roles: views,
                 api: Vec::new(),
+                recovery: replacing
+                    .map(|old| old.state.lock().unwrap().recovery.successor())
+                    .unwrap_or_default(),
             }),
             changed: Notify::new(),
             requests: AtomicU64::new(0),
         });
         {
+            // Keep the checked sessions until publication. A reconnect during
+            // model resolution must pass a new memory check before launch.
+            let _sessions = if let Some((_, checked)) = recovery {
+                let ms = self.machines.lock().unwrap();
+                if ms.values().map(|e| e.session).ne(checked.iter().copied()) {
+                    bail!("a participant reconnected during planning");
+                }
+                Some(ms)
+            } else {
+                None
+            };
             let mut deps = self.deployments.lock().unwrap();
-            if deps.iter().any(|d| d.name == name) {
+            if let Some(old) = replacing {
+                // The failed deployment is the permission to recover. If the
+                // host unloaded it meanwhile, there is nothing to replace.
+                let i = deps
+                    .iter()
+                    .position(|d| Arc::ptr_eq(d, old) && d.recoverable())
+                    .context("the host cancelled this recovery")?;
+                if dep.origin.members != old.origin.members {
+                    bail!("the group changed while planning");
+                }
+                deps[i] = dep.clone();
+            } else if deps.iter().any(|d| d.name == name) {
                 bail!("{name} is already loaded — unload it first");
+            } else {
+                deps.push(dep.clone());
             }
-            deps.push(dep.clone());
+        }
+        if let Some(old) = replacing {
+            self.stop_roles(old);
         }
         self.bump();
         self.event(
@@ -1662,6 +1748,7 @@ impl Pool {
                             }
                             st.api = f;
                             st.status = Status::Ready;
+                            st.recovery.ready();
                         }
                         self.bump();
                         self.event(
@@ -1691,6 +1778,11 @@ impl Pool {
         let m = ms
             .get(&role.machine)
             .context("its machine left the cluster")?;
+        // Stops are sent under the machines lock after the status changes, so
+        // a start can't slip in behind them and leave an engine running.
+        if matches!(dep.status(), Status::Failed | Status::Stopping) {
+            bail!("the model is stopping");
+        }
         let peers: Vec<Peer> = if m.member.is_some() {
             vec![]
         } else {
@@ -1853,6 +1945,7 @@ impl Pool {
             st.status = Status::Failed;
             st.reason = Some(why.clone());
             st.api.clear();
+            st.recovery.failed();
         }
         self.stop_roles(dep);
         dep.changed.notify_waiters();
@@ -2084,6 +2177,7 @@ mod tests {
                 endpoint("b", 9001).await,
                 endpoint("c", 9002).await,
             ],
+            recovery: Default::default(),
         };
         assert!(!st.remove_replicas(|r| r.id == "a", "during startup"));
         st.status = Status::Ready;

@@ -174,6 +174,10 @@ pub struct Detection {
     /// Aggregate user limit across this host's cards, if configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuda_budget: Option<u64>,
+    /// Current usable memory on a friends-mode refresh, including the
+    /// local reservation limit and any unified-memory constraints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_budget: Option<u64>,
     /// What this machine can do with it ("serve" = run a model or the head
     /// of a split, "split-worker" = hold layers of a split model).
     pub roles: Vec<String>,

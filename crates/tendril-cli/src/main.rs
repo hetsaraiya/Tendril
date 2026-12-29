@@ -151,6 +151,38 @@ mod cli_tests {
     }
 
     #[test]
+    fn recovery_needs_a_group_and_resumable_joins_need_a_name() {
+        assert!(Cli::try_parse_from(["tendril", "serve", "--auto-recover"]).is_err());
+        let Cmd::Serve(s) = Cli::try_parse_from([
+            "tendril",
+            "serve",
+            "--friends",
+            "3",
+            "--auto-recover",
+            "model.gguf",
+        ])
+        .unwrap()
+        .cmd
+        else {
+            unreachable!()
+        };
+        assert!(s.auto_recover);
+        assert!(Cli::try_parse_from(["tendril", "join", "--resume", "--invite"]).is_err());
+        assert!(Cli::try_parse_from([
+            "tendril", "join", "--resume", "--name", "east", "--token", "lan",
+        ])
+        .is_err());
+        let Cmd::Join(j) =
+            Cli::try_parse_from(["tendril", "join", "--resume", "--name", "east", "--invite"])
+                .unwrap()
+                .cmd
+        else {
+            unreachable!()
+        };
+        assert!(j.resume);
+    }
+
+    #[test]
     fn shared_flags_cannot_select_multiple_replicas_or_overlap_lan_controls() {
         assert!(
             Cli::try_parse_from(["tendril", "serve", "--friends", "3", "--replicas", "2"]).is_err()

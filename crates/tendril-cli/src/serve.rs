@@ -36,6 +36,10 @@ pub struct ServeArgs {
     /// Write the private invitation to a new file instead of showing it.
     #[arg(long, requires = "friends", value_name = "PATH")]
     pub invite_file: Option<std::path::PathBuf>,
+    /// Reload when the original friends reconnect with the same identities and names.
+    /// Try at most three times. Unloading the model cancels recovery.
+    #[arg(long, requires = "friends")]
+    pub auto_recover: bool,
     /// Models to load right away (with --engine). Give none to let machines
     /// join first, then pick in the dashboard or with `tendril load`.
     #[arg(value_name = "MODEL")]
@@ -117,6 +121,10 @@ pub struct JoinArgs {
     /// Fetch your assigned large weights directly from a pinned public HF file (org/repo/file.gguf@commit).
     #[arg(long, requires = "invitation", value_name = "PUBLIC_GGUF")]
     pub prefetch: Option<tendril_cluster::prefetch::Source>,
+    /// Keep a private identity for this invitation and name so the host can
+    /// recognize you after restarting join. Use on both the first and later joins.
+    #[arg(long, requires_all = ["invitation", "name"])]
+    pub resume: bool,
     /// Server address (host or host:port). Omit to find it on the local network.
     pub address: Option<String>,
     /// Local IP to bind the encrypted tunnel listener to.

@@ -261,7 +261,7 @@ impl Host {
     }
 }
 
-/// Each member uses a different, ephemeral endpoint. Its local listener
+/// Each member uses a different endpoint. Its local listener
 /// goes to the inference-only router, never the host's admin HTTP port.
 pub struct Member {
     endpoint: Endpoint,
@@ -272,6 +272,27 @@ pub struct Member {
 
 impl Member {
     pub async fn bind(invite: Invite, relay: Option<&str>, port: u16) -> Result<Self> {
+        Self::bind_inner(invite, relay, port, None).await
+    }
+
+    /// Reuse this member's identity for this host and name only. This is
+    /// opt-in. The invitation secret is still required on every join.
+    pub async fn bind_resumable(
+        invite: Invite,
+        relay: Option<&str>,
+        port: u16,
+        name: &str,
+    ) -> Result<Self> {
+        ensure!(!name.trim().is_empty(), "a resumable member needs a name");
+        Self::bind_inner(invite, relay, port, Some(name)).await
+    }
+
+    async fn bind_inner(
+        invite: Invite,
+        relay: Option<&str>,
+        port: u16,
+        name: Option<&str>,
+    ) -> Result<Self> {
         let mode = mode(invite.addr.ip_addrs().next().is_some(), relay)?;
         if let Some(url) = invite.addr.relay_urls().next() {
             ensure!(
@@ -284,7 +305,14 @@ impl Member {
             .with_context(|| {
                 format!("cannot open chat on 127.0.0.1:{port}. Choose another --port")
             })?;
-        let builder = Endpoint::builder(presets::Minimal).relay_mode(mode);
+        let mut builder = Endpoint::builder(presets::Minimal).relay_mode(mode);
+        if let Some(name) = name {
+            let dir = dirs::config_dir()
+                .context("a private config directory is required for --resume")?
+                .join("tendril")
+                .join("friends");
+            builder = builder.secret_key(member_key(&dir, &invite, name)?);
+        }
         let endpoint = if relay.is_some() {
             builder.clear_ip_transports()
         } else {
@@ -347,6 +375,56 @@ impl Member {
                 _ = streams.join_next(), if !streams.is_empty() => {}
             }
         }
+    }
+}
+
+/// Write a new endpoint key atomically in the user's config directory.
+/// Never put invitation material in the file, a path or an error.
+fn member_key(dir: &std::path::Path, invite: &Invite, name: &str) -> Result<iroh::SecretKey> {
+    use sha2::{Digest, Sha256};
+    use std::io::{ErrorKind, Read, Write};
+    let id = Sha256::new()
+        .chain_update(invite.addr.id.as_bytes())
+        .chain_update(name.as_bytes())
+        .finalize();
+    let path = dir.join(format!("{id:x}.key"));
+    let open = || -> Result<iroh::SecretKey> {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let mut file = options.open(&path)?;
+        let meta = file.metadata()?;
+        ensure!(
+            meta.is_file() && meta.len() == 32,
+            "invalid private member key"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            ensure!(
+                meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() },
+                "expected a private member key owned by the current user"
+            );
+        }
+        let mut bytes = [0; 32];
+        file.read_exact(&mut bytes)?;
+        Ok(iroh::SecretKey::from_bytes(&bytes))
+    };
+    if path.try_exists()? {
+        return open();
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut pending = tempfile::NamedTempFile::new_in(dir)?;
+    let key = iroh::SecretKey::generate();
+    pending.write_all(&key.to_bytes())?;
+    match pending.persist_noclobber(path.as_path()) {
+        Ok(_) => Ok(key),
+        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => open(),
+        Err(e) => Err(e.error.into()),
     }
 }
 
@@ -418,6 +496,37 @@ mod tests {
         proto::{Msg, PROTOCOL},
     };
     use tendril_core::presets::node_from_spec;
+
+    #[test]
+    fn private_member_keys_are_scoped_to_the_host_and_name() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("members");
+        let invitation = || Invite {
+            addr: EndpointAddr::new(iroh::SecretKey::generate().public()),
+            secret: rand::random(),
+        };
+        let a = invitation();
+        let key = member_key(&dir, &a, "one")?.public();
+        assert_eq!(member_key(&dir, &a, "one")?.public(), key);
+        assert_ne!(member_key(&dir, &a, "two")?.public(), key);
+        assert_ne!(member_key(&dir, &invitation(), "one")?.public(), key);
+        for file in std::fs::read_dir(&dir)? {
+            let file = file?.path();
+            let bytes = std::fs::read(&file)?;
+            assert_eq!(bytes.len(), 32);
+            assert_ne!(bytes, a.secret);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(file.metadata()?.permissions().mode() & 0o077, 0);
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+            }
+            #[cfg(not(unix))]
+            std::fs::write(file, [])?;
+        }
+        assert!(member_key(&dir, &a, "one").is_err());
+        Ok(())
+    }
 
     #[test]
     fn reject_malformed_invites_and_unsafe_relay_urls() {

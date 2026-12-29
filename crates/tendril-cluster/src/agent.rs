@@ -359,7 +359,23 @@ impl Agent {
                 Msg::Detect => {
                     let (me, out) = (self.clone(), out.clone());
                     tokio::spawn(async move {
-                        let d = me.detections(true).await;
+                        let mut d = me.detections(true).await;
+                        if !matches!(me.transport, Transport::Lan(_)) {
+                            // CUDA free memory alone cannot account for applications
+                            // using the same RAM on a Mac or a GB10. Re-read the OS
+                            // budget too, keeping the original offer as a ceiling.
+                            let opts = me.opts.clone();
+                            let fresh = tokio::task::spawn_blocking(move || {
+                                crate::machine::this_machine(opts.name.as_deref(), opts.max_memory)
+                            })
+                            .await;
+                            if let [engine] = d.as_mut_slice() {
+                                engine.shared_budget = Some(fresh.map_or(0, |mut node| {
+                                    crate::pool::shared::apply_device(&mut node, engine);
+                                    node.usable_memory.0.min(offered)
+                                }));
+                            }
+                        }
                         let _ = out.send(Msg::Engines {
                             engines: serde_json::to_string(&d).unwrap_or_default(),
                         });

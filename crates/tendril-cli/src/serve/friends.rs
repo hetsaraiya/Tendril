@@ -134,6 +134,10 @@ pub(super) fn serve(
         let mut services = tokio::task::JoinSet::new();
         services.spawn(async move { axum::serve(listener, dash).await.context("serving dashboard") });
         services.spawn(agent::run_host(local, agent_printer("host · "), pool.clone()));
+        if a.auto_recover {
+            println!("The model reloads when all {size} original participants reconnect. Restarted members need --resume on both joins.");
+            services.spawn(pool.clone().auto_recover());
+        }
         if let Some(model) = a.models.into_iter().next() {
             let p = pool.clone();
             let req = LoadRequest { model, engine: a.engine, quantize: a.quantize, text_only: a.text_only, ..Default::default() };
@@ -195,7 +199,12 @@ pub(super) fn join(a: JoinArgs, max_memory: Option<Bytes>) -> Result<()> {
         local: false,
     };
     runtime()?.block_on(async move {
-        let member = Member::bind(invite, a.relay.as_deref(), a.port).await?;
+        let member = if a.resume {
+            let name = opts.name.as_deref().context("--resume requires --name")?;
+            Member::bind_resumable(invite, a.relay.as_deref(), a.port, name).await?
+        } else {
+            Member::bind(invite, a.relay.as_deref(), a.port).await?
+        };
         let url = format!("http://127.0.0.1:{}", member.port()?);
         println!("After joining, chat at {url} or use {url}/v1");
         println!("Only join a trusted host. It receives your prompts. Large weight tensors may stay cached here.");

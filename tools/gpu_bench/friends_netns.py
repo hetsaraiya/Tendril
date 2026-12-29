@@ -90,7 +90,7 @@ def request(ns, endpoint, body=None):
     return code, json.loads(payload) if payload.startswith("{") else payload
 
 
-def ready(processes, ns, deadline):
+def ready(processes, ns, deadline, *, recovering=False):
     while time.monotonic() < deadline:
         if any(p.poll() is not None for p in processes):
             raise RuntimeError("a participant stopped before loading")
@@ -99,7 +99,7 @@ def ready(processes, ns, deadline):
             model = state["deployments"][0]
             if model["status"] == "ready":
                 return state
-            if model["status"] == "failed":
+            if model["status"] == "failed" and not recovering:
                 raise RuntimeError(model.get("reason"))
         time.sleep(0.25)
     raise TimeoutError("group did not become ready")
@@ -154,8 +154,12 @@ def run(args, root, stack):
             env["TENDRIL_TOKEN"] = token
             if args.text_only:
                 opts.append("--text-only")
+            if args.auto_recover:
+                opts.append("--auto-recover")
         else:
             opts = [str(args.binary), "join", "--invite-file", str(invite)]
+            if args.auto_recover:
+                opts.append("--resume")
         opts += ["--name", f"machine-{i}", "--port", str(PORT), "--max-memory", args.max_memory]
         log = stack.enter_context((root / f"{i}.log").open("a"))
         child = stack.enter_context(
@@ -265,7 +269,7 @@ def run(args, root, stack):
         raise RuntimeError("host did not report a disconnected worker")
     assert request(ns[1], "/v1/chat/completions", {"model": model["name"]})[0] == 503
     resumed = None
-    if args.recover:
+    if args.recover or args.auto_recover:
         def admin(*options):
             subprocess.run(
                 [*ns[0], str(args.binary), *options, "--url", f"http://127.0.0.1:{PORT}"],
@@ -273,19 +277,30 @@ def run(args, root, stack):
                 stdin=subprocess.DEVNULL, timeout=60,
             )
 
-        admin("unload")
-        assert not request(ns[0], "/api/status")[1]["deployments"]
+        if args.recover:
+            admin("unload")
+            assert not request(ns[0], "/api/status")[1]["deployments"]
+        started_again = time.monotonic()
         processes[-1] = start(2)
         deadline = time.monotonic() + 45
         while len(request(ns[0], "/api/status")[1]["machines"]) != 3:
             if processes[-1].poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError("returning member did not reconnect")
             time.sleep(0.15)
-        admin("load", str(args.model), "--yes", *(["--text-only"] if args.text_only else []))
-        reloaded = ready(processes, ns[0], time.monotonic() + 180)["deployments"][0]
+        if args.recover:
+            admin("load", str(args.model), "--yes", *(["--text-only"] if args.text_only else []))
+        reloaded = ready(processes, ns[0], time.monotonic() + 180, recovering=args.auto_recover)["deployments"][0]
         assert len(reloaded["plan"]["stages"]) == 3 and reloaded["name"] == model["name"]
-        resumed = chat((2, ns[2]))
-        assert resumed > 0
+        timing.update(recovery="auto" if args.auto_recover else "manual", host_commands=0 if args.auto_recover else 2,
+                      restart_to_ready_s=round(time.monotonic() - started_again, 4))
+        assert all(s["memory_needed"] <= s["memory_free"] for s in reloaded["plan"]["stages"])
+        check_networks()
+        before = answers.copy()
+        with concurrent.futures.ThreadPoolExecutor(3) as workers:
+            after = list(workers.map(chat, enumerate(ns)))
+        assert min(after) > 0 and answers == before
+        timing["recovered_chats"] = after
+        resumed = after[2]
     print(
         json.dumps(
             {
@@ -313,7 +328,9 @@ def main():
     parser.add_argument("--max-memory", default="2GiB")
     parser.add_argument("--require-pooled", action="store_true",
                         help="assert that weights exceed each individual configured budget")
-    parser.add_argument("--recover", action="store_true", help="unload, rejoin, reload and chat again")
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--recover", action="store_true", help="unload, rejoin, reload and chat again")
+    recovery.add_argument("--auto-recover", action="store_true", help="restart one join and wait for automatic reload")
     parser.add_argument("--measure-server", type=Path, help="path to CPU llama-server for paired SmolLM2 trials")
     parser.add_argument("--skip-warmup", action="store_true", help="disable the dummy pass in a measured trial")
     mode = parser.add_mutually_exclusive_group()
@@ -332,13 +349,9 @@ def main():
             parser.error("measure the pinned SmolLM2 text GGUF")
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        try:
-            with contextlib.ExitStack() as stack:
-                run(args, root, stack)
-        except Exception:
-            for path in sorted(root.glob("*.log")):
-                print(path.name, path.read_text()[-1400:], file=sys.stderr)
-            raise
+        # Host logs can contain private control tokens and invitations.
+        with contextlib.ExitStack() as stack:
+            run(args, root, stack)
 
 
 if __name__ == "__main__":

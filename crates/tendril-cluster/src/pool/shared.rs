@@ -1,5 +1,5 @@
 //! One coordinator, one model, one nonempty layer range per person.
-use super::{cuda, describe_role, LoadRequest, PlanPreview, Pool, StageView};
+use super::{cuda, describe_role, LoadRequest, PlanPreview, StageView};
 use anyhow::{ensure, Context, Result};
 use tendril_core::hardware::{Backend, NodeProfile};
 use tendril_core::planner::shared::{fit_hint, partition, workload, PREFILL_CHUNK};
@@ -12,10 +12,11 @@ use tendril_engines::{
 type Layout = (Vec<Role>, Vec<(String, u64)>);
 
 pub(super) fn preflight(
-    pool: &Pool,
     req: &LoadRequest,
     info: &EngineInfo,
     size: usize,
+    count: usize,
+    vacant: bool,
 ) -> Result<()> {
     ensure!(
         info.id == llamacpp::ID,
@@ -28,13 +29,12 @@ pub(super) fn preflight(
             && req.min_machines.unwrap_or(1) <= size,
         "friends mode automatically divides one model across all {size} machines"
     );
-    let count = pool.machine_count();
     ensure!(
         count == size,
         "{count}/{size} participants connected. Wait for everyone before loading the model"
     );
     ensure!(
-        pool.deployments().is_empty(),
+        vacant,
         "unload the current shared model before loading another"
     );
     Ok(())
@@ -56,6 +56,9 @@ pub(crate) fn apply_device(node: &mut NodeProfile, det: &Detection) {
         node.usable_memory = node.usable_memory.min(Bytes(metal.free));
     } else if det.devices == 0 && node.backend != Backend::Cpu {
         node.use_backend(Backend::Cpu);
+    }
+    if let Some(current) = det.shared_budget {
+        node.usable_memory = node.usable_memory.min(Bytes(current));
     }
 }
 
@@ -268,6 +271,9 @@ mod tests {
         d.metal_device.as_mut().unwrap().free = 6 << 30;
         apply_device(&mut air, &d);
         assert_eq!(air.usable_memory, Bytes::gib(6.));
+        d.shared_budget = Some(4 << 30);
+        apply_device(&mut air, &d);
+        assert_eq!(air.usable_memory, Bytes::gib(4.));
         assert!(air.accel_memory.is_none());
 
         let mut spark = node_from_spec("spark", "gb10").unwrap();
