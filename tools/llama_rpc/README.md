@@ -1,9 +1,10 @@
 # Grouping value-cache reads over llama.cpp RPC
 
-This experiment changes the client RPC module for the **Linux x86-64 CPU
-release of llama.cpp b13733**. Tendril's default engine selection is unchanged.
-The [measurements](../../docs/gpu-benchmarks.md#remote-cache-reads) use two
-Tendril agents on one computer with controlled extra delay.
+This experiment changes the RPC client for **llama.cpp b13733 on Linux
+x86-64**. Tendril's default engine selection is unchanged. The
+[CPU measurements](../../docs/gpu-benchmarks.md#remote-cache-reads) use
+controlled extra delay. The [GPU comparison](../../docs/friends.md#time-to-first-token-on-three-networks)
+uses three different networks and two compute providers.
 
 ## What changes
 
@@ -78,8 +79,9 @@ tendril load "$work/liquid/LFM3-1.7B-Q4_K_M.gguf" --context 1024 --concurrency 1
 Restart Tendril without that environment override to return to the previous
 engine. Keep the RPC server private and let Tendril open its authenticated
 tunnel. The [upstream RPC documentation](https://github.com/ggml-org/llama.cpp/blob/b13733/tools/rpc/README.md)
-describes the experimental status of this backend. Mixing library builds,
-other versions, RDMA, GPU plugins and production networks remain untested.
+describes the experimental status of this backend. The GPU comparison
+used the b13733 Linux CUDA 12.8 release. Other versions, RDMA and
+production workloads remain untested.
 
 ## Fewer round trips on slow links
 

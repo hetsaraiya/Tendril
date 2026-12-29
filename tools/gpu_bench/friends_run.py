@@ -450,8 +450,8 @@ class Node:
             "buffers": w.offload_logs(self.root),
         }
 
-    def ask(self, case, start_time=0, port=None, *, vision=False):
-        prompt = PROMPTS[case][0]
+    def ask(self, case, start_time=0, port=None, *, vision=False, question=None):
+        prompt = question or PROMPTS[case][0]
         if vision:
             rgb = tuple(255 if i == case else 0 for i in range(3))
             prompt = [
@@ -476,6 +476,7 @@ class Node:
         first = None
         parts = []
         count = None
+        input_count = None
         done = False
         timeout = 350 if self.capacity else (200 if vision else 75)
         with w.post(port or self.port, "v1/chat/completions", body, timeout=timeout) as response:
@@ -488,6 +489,7 @@ class Node:
                     break
                 chunk = json.loads(data)
                 count = (chunk.get("usage") or {}).get("completion_tokens", count)
+                input_count = (chunk.get("usage") or {}).get("prompt_tokens", input_count)
                 for choice in chunk.get("choices", []):
                     delta = choice.get("delta", {}).get("content")
                     if delta:
@@ -503,6 +505,8 @@ class Node:
             "first_s": round(first - sent, 4),
             "wall_s": round(time.time() - sent, 4),
             "tokens": count,
+            **({"prompt_tokens": input_count, "prompt_digest": hashlib.sha256(question.encode()).hexdigest()}
+               if question else {}),
             "digest": hashlib.sha256(text.encode()).hexdigest(),
         }
 

@@ -70,6 +70,47 @@ class IndependentWorker(unittest.TestCase):
         node.status.side_effect = [{"member": False}]
         self.assertRaises(RuntimeError, guest.join_round, node, 30)
 
+    def test_no_double_reply_when_the_host_advances_to_the_next_round(self):
+        node = Mock()
+        node.status.side_effect = [
+            {"member": True, "deployments": [{"status": "ready", "requests": n}]} for n in (2, 3, 4)
+        ]
+        node.ask.return_value = self.record["nodes"][2]["answers"][0]
+        with patch("friends_guest.time.sleep"):
+            result = guest.join_round(node, 30, turn=1)
+        self.assertEqual(result["turn"], 1)
+        node.ask.assert_called_once_with(2)
+
+    @patch("friends_lightning.time.sleep")
+    def test_multiple_independent_rounds(self, _):
+        path = Path(__file__).parent / "results" / "friends-bolt74-2026-12-29.json"
+        member = json.loads(path.read_text())["nodes"][1]
+        self.assertTrue(friends.card_is(member["identity"]["gpu"]["name"], "L4"))
+        member["identity"].update(cloud="GCP", provisioner="Lightning AI")
+        lines = ["FRIENDS_GUEST " + json.dumps({**member, "answers": [a], "turn": i})
+                 for i, a in enumerate(member["answers"])]
+        mailbox = Mock()
+        mailbox.get.return_value = None
+        job = Mock(state="running", cloud_account=None)
+        job.logs.side_effect = [OSError("starting"), lines[0], lines[0], *["\n".join(lines[:n]) for n in range(2, 8)]]
+        lightning.read_reply(job, "gcp", mailbox, capacity=True)
+        snapshots = [c.args[0] for c in mailbox.put.call_args_list]
+        self.assertEqual([len(m["answers"]) for m in snapshots], list(range(1, 8)))
+        self.assertEqual(snapshots[-1]["answers"], member["answers"])
+        job.logs.side_effect = [lines[2]]
+        with self.assertRaisesRegex(RuntimeError, "missing independent round"):
+            lightning.read_reply(job, "gcp", mailbox, capacity=True)
+        job.logs.side_effect = [lines[0], lines[0].replace('"wall_s":', '"extra":1, "wall_s":')]
+        with self.assertRaisesRegex(RuntimeError, "conflicting independent reply"):
+            lightning.read_reply(job, "gcp", mailbox, capacity=True)
+
+    def test_coordinator_abort_stops_polling(self):
+        mailbox, job = Mock(), Mock()
+        mailbox.get.return_value = True
+        lightning.read_reply(job, "gcp", mailbox)
+        job.refresh.assert_not_called()
+        mailbox.put.assert_not_called()
+
     def test_provisioning_requires_distinct_evidence(self):
         record = copy.deepcopy(self.record)
         record["provisioners"] = ["Modal", "Lightning AI", "Modal"]
@@ -131,3 +172,20 @@ class IndependentWorker(unittest.TestCase):
         self.assertEqual(args["cloud_account"], "gcp")
         space.delete_file.assert_called_once_with(space.upload_file.call_args.kwargs["remote_path"],
                                                  cloud_account="gcp")
+
+    def test_bolt_is_explicit_bounded_and_uses_one_l4(self):
+        api, mailbox, space, jobs = Mock(), Mock(), Mock(), Mock()
+        mailbox.get.return_value = {"relay": "https://example.invalid", "auth": "dummy", "invite": "private"}
+        job = jobs.run.return_value
+        job.state = "completed"
+        job.started_at = None
+        with patch("friends_lightning.package", return_value="b" * 64), patch("builtins.print"), \
+                patch("friends_lightning.read_reply"):
+            lightning.trial(api, mailbox, Path(), space, jobs, "gcp", "bolt74_iq3")
+        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", mailbox, compare=False)
+        args = jobs.run.call_args.kwargs
+        self.assertIn("timeout -k 5s 1920s", args["command"])
+        self.assertEqual((args["num_machines"], args["max_run_attempts"]), (1, 1))
+        self.assertEqual(json.loads(args["secrets"]["TENDRIL_ROUND"])["case"], "bolt74_iq3")
+        job.stop.assert_not_called()
+        self.assertRaises(RuntimeError, lightning.trial, api, mailbox, Path(), space, jobs, "gcp", "unknown")

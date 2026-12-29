@@ -20,7 +20,8 @@ import modal
 app = modal.App("tendril-friends-cross-cloud")
 profile = os.environ.get("BENCH_FRIENDS", "text")
 capacity_cases = {"granite", "qwen4", "bolt74_iq3"}
-if profile not in {"text", "vision", "pair", "series", "lightning"} | capacity_cases:
+independent_profiles = {"lightning", "lightning-bolt", "lightning-wan"}
+if profile not in {"text", "vision", "pair", "series"} | independent_profiles | capacity_cases:
     raise ValueError("unknown BENCH_FRIENDS profile")
 image = modal.Image.from_registry("ubuntu:24.04", add_python="3.12").apt_install(
     "ca-certificates", "libgomp1", "libcurl4t64"
@@ -32,6 +33,10 @@ if modal.is_local():
         image = image.add_local_file(source / name, str(ROOT / name))
     for name in ("tendril", "tendril-relay"):
         image = image.add_local_file(Path(os.environ["BENCH_BIN"]) / name, str(ROOT / name))
+    if profile == "lightning-wan":
+        image = image.add_local_file(source / "friends_wan.py", str(ROOT / "friends_wan.py"))
+        for name in ("libggml-rpc.so", "libllama.so.1"):
+            image = image.add_local_file(Path(os.environ["BENCH_WAN"]) / name, str(ROOT / "wan" / name))
 
 # A function gets a single GPU. Never retry or scale out a failed test.
 limits = {
@@ -51,11 +56,15 @@ member_timeout = {"pair": 175, "series": 510}.get(profile, 180)
 host_timeout = {"pair": 210, "series": 660}.get(profile, 240)
 if profile == "lightning":
     member_timeout, host_timeout = 360, 810
-if profile in capacity_cases:
+if profile == "lightning-wan":
+    member_timeout, host_timeout = 1730, 3150
+if profile in capacity_cases or profile == "lightning-bolt":
     # Limit the bill even on slow cold starts and use one isolated disk per
     # machine. The largest file is ~32 GB and must fit on the host alone.
     limits.update(cpu=(1, 4), memory=(2048, 12288))
     member_timeout, host_timeout = ((660, 840) if profile == "granite" else (1920, 2340))
+    if profile == "lightning-bolt":
+        host_timeout = 3390
 CLOUDS = ("AWS", "GCP", "OCI")
 GPUS = ("T4", "L4", "A10")
 
@@ -125,10 +134,19 @@ def guest(q, index):
         inbox = str(index)
         try:
             run, w, node, _, _ = prepare(root, stack, index)
-            url, auth, invite, vision, slots, series, prefetch, scenario = q.get(timeout=15, partition=inbox)
+            url, auth, invite, vision, slots, series, prefetch, scenario, compare = q.get(timeout=15, partition=inbox)
             spec = w.MANIFEST["models"][scenario] if scenario else run.VISION
             source = run.pinned_source(spec) if prefetch else None
             node.start(url, auth, invite, slots=slots, vision=vision, prefetch=source, case=scenario)
+            if compare:
+                for trial in range(4):
+                    sync, deployment = q.get(timeout=640, partition=inbox)
+                    run.require(node.status()["deployments"][0]["id"] == deployment, "wrong guest deployment")
+                    answer = node.ask(index, sync)
+                    q.put({"index": index, "identity": node.snapshot(), "answers": [answer],
+                           "deployment": deployment}, partition="done")
+                run.require(q.get(timeout=640, partition=inbox) == 0, "expected end of study")
+                return True
             sync = q.get(timeout=1560 if scenario else (340 if series or profile == "lightning" else 148),
                          partition=inbox)
             data = []
@@ -158,7 +176,8 @@ def a10_member(q):
 
 
 @app.function(gpu="T4", timeout=host_timeout, **limits)
-def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario: str, external=None):
+def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario: str, external=None,
+                *, compare=False):
     start = time.monotonic()
     slots = 2 if pair else 3
     result = {"participants": slots, "no_warmup": pair, "series": series, "prefetch": prefetch, "case": scenario}
@@ -197,7 +216,9 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
                 external.put({"relay": relay.url, "auth": auth, "invite": invite}, partition="session")
                 # The independent worker connects first. Only then rent the
                 # second Modal GPU. The provider API keys stay on the client.
-                until = time.monotonic() + 365
+                # GPU queueing and image creation both precede the guest
+                # command's timeout. Keep the A10 unallocated during them.
+                until = time.monotonic() + (1200 if scenario or compare else 365)
                 while not host.connected(2):
                     run.require(time.monotonic() < until, "independent member did not join")
                     time.sleep(0.5)
@@ -205,7 +226,7 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
             for i, fn in enumerate(members, 1):
                 if i == 1 and external is not None:
                     continue
-                q.put((relay.url, auth, invite, vision, slots, series, prefetch, scenario), partition=str(i))
+                q.put((relay.url, auth, invite, vision, slots, series, prefetch, scenario, compare), partition=str(i))
                 pending[i] = fn.spawn(q)
             until = time.monotonic() + (120 if scenario else 68)
             while not host.connected(slots):
@@ -218,6 +239,28 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
             elapsed = time.monotonic() - start
             result["admitted_s"] = round(elapsed, 3)
             print("All participants admitted after", round(elapsed, 2), "seconds", flush=True)
+            if compare:
+                from friends_wan import compare as measure
+                from friends_wan import summarize
+
+                def simultaneous(trial, deployment):
+                    sync = time.time() + 1.5
+                    q.put((sync, deployment), partition="2")
+                    answer = host.ask(0, sync)
+                    west = q.get(timeout=100, partition="done")
+                    run.require("error" not in west, "remote chat failed")
+                    east = external.get(timeout=100, partition="answer")
+                    run.require(west["deployment"] == east["deployment"] == deployment, "stale guest answer")
+                    return [{"index": 0, "identity": host.snapshot(), "answers": [answer]}, east, west]
+
+                study = measure(host, weights, ROOT / "wan", simultaneous, deadline=spawned + 1610)
+                q.put(0, partition="2")
+                run.require(pending[2].get(timeout=12), "guest did not exit cleanly")
+                del pending[2]
+                study.update(admitted_s=result["admitted_s"], elapsed_s=round(time.monotonic() - start, 3))
+                print("Comparison", json.dumps(summarize(study)), flush=True)
+                emit_evidence(study)
+                return study
             deadline = 290 if series else min(122 if vision else 105, 170 - elapsed)
             if scenario:
                 deadline = 420 if scenario == "granite" else 1420
@@ -231,7 +274,7 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
             for turn in range(7 if series else (1 if pair or external is not None else 2)):
                 if scenario:
                     if turn and (time.monotonic() - spawned > (535 if scenario == "granite" else 1760)
-                                 or time.monotonic() - start > (680 if scenario == "granite" else 2130)):
+                                 or time.monotonic() - start > host_timeout - (160 if scenario == "granite" else 210)):
                         break
                 elif turn and time.monotonic() - start > (425 if series else (153 if vision else 145)):
                     break
@@ -292,6 +335,7 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
                 # Release a client waiting for an invitation after a failed allocation.
                 with contextlib.suppress(Exception):
                     external.put(None, partition="session")
+                    external.put(True, partition="closed")
             for call in pending.values():
                 with contextlib.suppress(Exception):
                     call.cancel(terminate_containers=True)
@@ -300,22 +344,30 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
         # only validated public benchmark data in the coordinator's logs.
         # Short records survive providers that cap individual log lines.
         if (scenario or external is not None) and result["verified"]:
-            record = json.dumps(result, sort_keys=True)
-            for offset in range(0, len(record), 1200):
-                print("FRIENDS_EVIDENCE", offset, json.dumps(record[offset:offset + 1200]), flush=True)
+            emit_evidence(result)
         return result
+
+
+def emit_evidence(result):
+    record = json.dumps(result, sort_keys=True)
+    for offset in range(0, len(record), 1200):
+        print("FRIENDS_EVIDENCE", offset, json.dumps(record[offset:offset + 1200]), flush=True)
 
 
 @app.local_entrypoint()
 def main(vision: bool = False, pair: bool = False, series: bool = False, prefetch: bool = False, case: str = "",
-         lightning: bool = False):
-    if lightning or profile == "lightning":
-        if not lightning or profile != "lightning" or any((vision, pair, series, prefetch, case)):
-            raise ValueError("Use BENCH_FRIENDS=lightning with --lightning only")
+         lightning: bool = False, compare: bool = False):
+    if lightning or compare or profile in independent_profiles:
+        smoke = profile == "lightning" and not (series or prefetch or case)
+        capacity = profile == "lightning-bolt" and series and prefetch and case == "bolt74_iq3"
+        study = profile == "lightning-wan" and not (series or prefetch or case)
+        if not lightning or vision or pair or compare != study or not (smoke or capacity or study):
+            raise ValueError("Use --lightning alone, with --series --case bolt74_iq3 --prefetch, or with --compare "
+                             "for BENCH_FRIENDS=lightning, lightning-bolt or lightning-wan respectively")
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from friends_lightning import run_once
         with modal.Queue.ephemeral() as external:
-            result = run_once(coordinator, external, Path(os.environ["BENCH_BIN"]))
+            result = run_once(coordinator, external, Path(os.environ["BENCH_BIN"]), case, compare=compare)
     elif profile in capacity_cases or case:
         if case != profile or case not in capacity_cases or not series or pair or vision != (case == "qwen4"):
             raise ValueError("Set BENCH_FRIENDS to the --case, pass --series and enable --vision only for qwen4")

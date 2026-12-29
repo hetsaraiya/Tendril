@@ -670,13 +670,15 @@ def check_survivor(port, token):
     emit("failover", survivors=1, completions=len(outputs), tokens=sum(o["tokens"] for o in outputs))
 
 
-def observe_engine(root, server, extra=()):
+def observe_engine(root, server, extra=(), *, library_dir=None):
     # Leave discovery untouched, capture just the serving process's diagnostics.
     for old in root.glob("engine-*.log"):
         old.unlink()
     wrapper = root / "observe-engine"
     exe = shlex.quote(str(server.resolve()))
-    wrapper.write_text(f'#!/bin/sh\nif [ "$1" = "-m" ]; then\n'
+    libraries = (f'export LD_LIBRARY_PATH={shlex.quote(str(library_dir))}${{LD_LIBRARY_PATH:+":$LD_LIBRARY_PATH"}}\n'
+                 if library_dir else "")
+    wrapper.write_text(f'#!/bin/sh\n{libraries}if [ "$1" = "-m" ]; then\n'
                        f'  exec {exe} "$@" {shlex.join(extra)} --verbosity 4 --log-colors off >{shlex.quote(str(root))}/engine-$$.log 2>&1\n'
                        f'fi\nexec {exe} "$@"\n')
     wrapper.chmod(0o700)

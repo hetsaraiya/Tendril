@@ -288,6 +288,42 @@ includes initial GPU work and wide-area round trips. This small test
 demonstrates shared inference across two services with separate network
 paths. It had no speed control or consumer hardware.
 
+### Time to first token on three networks
+
+We kept one [three-GPU group](../tools/gpu_bench/results/friends-wan-2026-12-29.json)
+running while switching the host between stock llama.cpp b13733 and the
+[optional RPC client](../tools/llama_rpc/README.md#fewer-round-trips-on-slow-links).
+The AWS T4 ran the host and the last block. The Lightning AI L4 on Google
+Cloud held 14 blocks and the Oracle Cloud A10 held 15. Modal supplied the
+T4 and A10. Round-trip times at readiness were 70–73 ms and 40–42 ms.
+
+We used SmolLM2-135M-Instruct Q4_K_M, three 512-token slots and four
+deployments in release, patched, patched, release order. Each began with
+three overlapping chats. Then the host sent five different prompt lengths
+one at a time, followed by two repeats. All **40 replies** matched across
+deployments in text and generated token count.
+
+| New lengths, 10 matched pairs | Stock median | Patched median | Median time saved per pair | Least time saved |
+| --- | ---: | ---: | ---: | ---: |
+| First text | 3.376 s | 1.361 s | 59.7% | 59.3% |
+| Complete reply | 4.253 s | 2.214 s | 47.9% | 46.9% |
+
+Both passes saved 59.7% to first text. Full replies saved 47.9% and
+47.7% in the two passes. On the four **repeated lengths**, the median
+paired saving for a full reply was only 0.9%, and one pair took 3.2%
+longer. There were only eight or nine generated tokens per answer.
+These figures describe short prompts on a split model. They do not
+measure steady token generation or compare with a single GPU. The first
+deployment also paid cold startup costs, so load time and the opening
+chat round are excluded from those comparisons.
+
+To [reproduce the comparison](../tools/gpu_bench/README.md#compare-two-rpc-clients-on-the-same-three-gpus)
+or check it without cloud access, run the offline report from the repository root.
+
+```bash
+python3 tools/gpu_bench/friends_wan.py --report tools/gpu_bench/results/friends-wan-2026-12-29.json
+```
+
 ### A 31.56 GB model on three separate networks
 
 In the [Bolt 74B trial](../tools/gpu_bench/results/friends-bolt74-2026-12-29.json),

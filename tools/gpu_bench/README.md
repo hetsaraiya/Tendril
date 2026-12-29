@@ -194,6 +194,41 @@ and A10 have 810- and 360-second timeouts. Keep the local controller
 running. After interruption, check both services for outstanding jobs
 and remove any temporary upload for this run.
 
+### Compare two RPC clients on the same three GPUs
+
+Use the [pinned b13733 build](../llama_rpc/README.md#build-and-check)
+on Linux x86-64. The two files in `$work/compare/wan` go on the host.
+The peers keep the release builds. For a local rehearsal, point
+`BENCH_BIN` at the directory with `tendril` and `tendril-relay`, put the
+CPU release on PATH and set `smol` to the pinned SmolLM2 GGUF above.
+
+```bash
+export BENCH_WAN="$work/compare/wan"
+python3 tools/gpu_bench/friends_wan.py --bin "$BENCH_BIN" --model "$smol" --libraries "$BENCH_WAN"
+```
+
+For a paid trial, use the two-provider setup above. The T4 and A10
+timeouts are 3,150 and 1,730 seconds. The Lightning L4 command can run
+for up to 1,920 seconds. There is one job per participant. Keep the
+local controller running throughout the trial.
+
+```bash
+umask 077
+BENCH_FRIENDS=lightning-wan modal run tools/gpu_bench/friends_app.py --lightning --compare > "$work/study.log"
+python3 tools/gpu_bench/friends_wan.py --report "$work/study.log"
+```
+
+The host starts four deployments in one group, in the order release,
+patched, patched, release. The runner checks the executable and both
+loaded libraries in the serving process. Each deployment starts with
+an overlapping request from every endpoint. Then the host asks five
+questions with different prompt lengths, followed by two repeats. Each
+question uses greedy sampling, seed 17, at most ten tokens and
+`cache_prompt=false`. Compare identical questions in the first two
+deployments and again in the last two. The report separates time to the
+first text chunk and time through the end of the stream. It rejects
+different output hashes, token counts, model splits or accelerator types.
+
 ### Capacity trials
 
 The capacity tests set a separate limit on each participant. Start with

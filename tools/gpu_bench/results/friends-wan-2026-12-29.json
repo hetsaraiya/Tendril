@@ -1,0 +1,1204 @@
+{
+  "admitted_s": 238.122,
+  "cpu_only": false,
+  "elapsed_s": 698.928,
+  "trials": [
+    {
+      "client": "release",
+      "files": {
+        "libggml-rpc.so": "f0a20c32f8d88b6636eae34dee618e386223319f1a4001fc319a9f01fdef22b8",
+        "libllama.so.1": "011e52764ab70605aba501824a34e57b70a41b93fdd9a4e3312755f855a504f7",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "layout": {
+          "buffers": [
+            "0.04.932.281 I load_tensors: offloaded 31/31 layers to GPU",
+            "0.04.932.302 I load_tensors:        CUDA0 model buffer size =    30.91 MiB",
+            "0.04.932.303 I load_tensors: RPC0[127.0.0.1:23823] model buffer size =    33.41 MiB",
+            "0.04.932.304 I load_tensors: RPC0[127.0.0.1:62480] model buffer size =    34.61 MiB",
+            "0.08.174.048 I llama_kv_cache:      CUDA0 KV buffer size =     1.12 MiB",
+            "0.08.318.368 I llama_kv_cache: RPC0[127.0.0.1:23823] KV buffer size =    15.75 MiB",
+            "0.09.047.440 I llama_kv_cache: RPC0[127.0.0.1:62480] KV buffer size =    16.88 MiB",
+            "0.12.459.717 I sched_reserve: RPC0[127.0.0.1:23823] compute buffer size =     4.01 MiB",
+            "0.12.459.727 I sched_reserve: RPC0[127.0.0.1:62480] compute buffer size =     4.01 MiB",
+            "0.12.459.728 I sched_reserve:      CUDA0 compute buffer size =     2.41 MiB"
+          ],
+          "context": 512,
+          "files": {},
+          "load_s": 77.501,
+          "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+          "model_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                14
+              ],
+              "machine": "east",
+              "memory_free": 17179869184,
+              "memory_needed": 841777830,
+              "weight_bytes": 35004672
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                14,
+                29
+              ],
+              "machine": "west",
+              "memory_free": 17179869184,
+              "memory_needed": 844327667,
+              "weight_bytes": 36253440
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                29,
+                30
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 868952972,
+              "weight_bytes": 62491392
+            }
+          ],
+          "vision": false,
+          "weights": 103668480
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "The capital of France is Paris.",
+                "correct": true,
+                "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+                "first_s": 34.1108,
+                "question": 0,
+                "sent": 1798541996.2254,
+                "tokens": 8,
+                "wall_s": 40.6724
+              }
+            ],
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 724316,
+                  "rtt_ms": 70.848,
+                  "sent_bytes": 40638642
+                },
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 514405,
+                  "rtt_ms": 40.451,
+                  "sent_bytes": 40527886
+                }
+              ],
+              "memory_used_mib": 155,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Japan is Tokyo.",
+                "correct": true,
+                "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+                "first_s": 39.7503,
+                "question": 1,
+                "sent": 1798541996.4185,
+                "tokens": 8,
+                "wall_s": 41.2321
+              }
+            ],
+            "deployment": "d1",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "GCP",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 284,
+              "node": "east",
+              "placement_source": "system vendor",
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Italy is Rome.",
+                "correct": true,
+                "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+                "first_s": 39.9233,
+                "question": 2,
+                "sent": 1798541996.2259,
+                "tokens": 8,
+                "wall_s": 41.4048
+              }
+            ],
+            "deployment": "d1",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 4
+              },
+              "memory_used_mib": 335,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22374 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 339412,
+            "rtt_ms": 72.641,
+            "sent_bytes": 38724314
+          },
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 139443,
+            "rtt_ms": 41.998,
+            "sent_bytes": 38626045
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 3.3669,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542084.176,
+          "tokens": 8,
+          "wall_s": 7.2228
+        },
+        {
+          "answer": "The capital city of Japan is Tokyo.",
+          "correct": true,
+          "digest": "426d543c5342dcf3018627d22a9d7852e2ae9f9d61f8d2e90e5e7aa20507a2ee",
+          "first_s": 3.3706,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 38,
+          "question": 1,
+          "sent": 1798542091.3989,
+          "tokens": 9,
+          "wall_s": 4.3224
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 3.4225,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542095.7214,
+          "tokens": 8,
+          "wall_s": 4.2584
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 3.3884,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 50,
+          "question": 0,
+          "sent": 1798542099.98,
+          "tokens": 8,
+          "wall_s": 4.225
+        },
+        {
+          "answer": "The capital of Japan is Tokyo.",
+          "correct": true,
+          "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+          "first_s": 3.4053,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 57,
+          "question": 1,
+          "sent": 1798542104.2051,
+          "tokens": 8,
+          "wall_s": 4.2477
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 0.3272,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542108.4529,
+          "tokens": 8,
+          "wall_s": 1.1687
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 0.2857,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542109.6217,
+          "tokens": 8,
+          "wall_s": 1.1226
+        }
+      ]
+    },
+    {
+      "client": "wan",
+      "files": {
+        "libggml-rpc.so": "d19d65f3c1be24049816eab7fbe759acfd7c29546b2ad201c7dd50b2a50d3c80",
+        "libllama.so.1": "c50d0611d5b14ef782f1bfaa66b93de0f972241b4aa42b31f191e06ce83b18a4",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "layout": {
+          "buffers": [
+            "0.04.734.785 I load_tensors: offloaded 31/31 layers to GPU",
+            "0.04.734.804 I load_tensors:        CUDA0 model buffer size =    30.91 MiB",
+            "0.04.734.806 I load_tensors: RPC0[127.0.0.1:30651] model buffer size =    33.41 MiB",
+            "0.04.734.806 I load_tensors: RPC0[127.0.0.1:43833] model buffer size =    34.61 MiB",
+            "0.07.561.445 I llama_kv_cache:      CUDA0 KV buffer size =     1.12 MiB",
+            "0.07.736.205 I llama_kv_cache: RPC0[127.0.0.1:30651] KV buffer size =    15.75 MiB",
+            "0.08.134.850 I llama_kv_cache: RPC0[127.0.0.1:43833] KV buffer size =    16.88 MiB",
+            "0.11.944.555 I sched_reserve: RPC0[127.0.0.1:30651] compute buffer size =     4.01 MiB",
+            "0.11.944.571 I sched_reserve: RPC0[127.0.0.1:43833] compute buffer size =     4.01 MiB",
+            "0.11.944.572 I sched_reserve:      CUDA0 compute buffer size =     2.41 MiB"
+          ],
+          "context": 512,
+          "files": {},
+          "load_s": 16.766,
+          "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+          "model_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                14
+              ],
+              "machine": "east",
+              "memory_free": 17179869184,
+              "memory_needed": 841777830,
+              "weight_bytes": 35004672
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                14,
+                29
+              ],
+              "machine": "west",
+              "memory_free": 17179869184,
+              "memory_needed": 844327667,
+              "weight_bytes": 36253440
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                29,
+                30
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 868952972,
+              "weight_bytes": 62491392
+            }
+          ],
+          "vision": false,
+          "weights": 103668480
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "The capital of France is Paris.",
+                "correct": true,
+                "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+                "first_s": 1.4942,
+                "question": 0,
+                "sent": 1798542131.7121,
+                "tokens": 8,
+                "wall_s": 4.4888
+              }
+            ],
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 2296428,
+                  "rtt_ms": 70.818,
+                  "sent_bytes": 85534736
+                },
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 1978592,
+                  "rtt_ms": 40.548,
+                  "sent_bytes": 86541256
+                }
+              ],
+              "memory_used_mib": 155,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Japan is Tokyo.",
+                "correct": true,
+                "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+                "first_s": 3.6758,
+                "question": 1,
+                "sent": 1798542131.823,
+                "tokens": 8,
+                "wall_s": 5.1667
+              }
+            ],
+            "deployment": "d2",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "GCP",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 284,
+              "node": "east",
+              "placement_source": "system vendor",
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Italy is Rome.",
+                "correct": true,
+                "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+                "first_s": 3.7671,
+                "question": 2,
+                "sent": 1798542131.712,
+                "tokens": 8,
+                "wall_s": 5.2579
+              }
+            ],
+            "deployment": "d2",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 4
+              },
+              "memory_used_mib": 335,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22374 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 1913449,
+            "rtt_ms": 70.496,
+            "sent_bytes": 83562627
+          },
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 1607573,
+            "rtt_ms": 40.34,
+            "sent_bytes": 84578581
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 1.3199,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542182.5892,
+          "tokens": 8,
+          "wall_s": 3.1388
+        },
+        {
+          "answer": "The capital city of Japan is Tokyo.",
+          "correct": true,
+          "digest": "426d543c5342dcf3018627d22a9d7852e2ae9f9d61f8d2e90e5e7aa20507a2ee",
+          "first_s": 1.345,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 38,
+          "question": 1,
+          "sent": 1798542185.728,
+          "tokens": 9,
+          "wall_s": 2.2931
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 1.3838,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542188.0212,
+          "tokens": 8,
+          "wall_s": 2.2199
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 1.3641,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 50,
+          "question": 0,
+          "sent": 1798542190.2412,
+          "tokens": 8,
+          "wall_s": 2.2028
+        },
+        {
+          "answer": "The capital of Japan is Tokyo.",
+          "correct": true,
+          "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+          "first_s": 1.3735,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 57,
+          "question": 1,
+          "sent": 1798542192.4441,
+          "tokens": 8,
+          "wall_s": 2.2072
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 0.3131,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542194.6515,
+          "tokens": 8,
+          "wall_s": 1.1566
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 0.2686,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542195.8082,
+          "tokens": 8,
+          "wall_s": 1.0936
+        }
+      ]
+    },
+    {
+      "client": "wan",
+      "files": {
+        "libggml-rpc.so": "d19d65f3c1be24049816eab7fbe759acfd7c29546b2ad201c7dd50b2a50d3c80",
+        "libllama.so.1": "c50d0611d5b14ef782f1bfaa66b93de0f972241b4aa42b31f191e06ce83b18a4",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "layout": {
+          "buffers": [
+            "0.04.772.510 I load_tensors: offloaded 31/31 layers to GPU",
+            "0.04.772.528 I load_tensors:        CUDA0 model buffer size =    30.91 MiB",
+            "0.04.772.530 I load_tensors: RPC0[127.0.0.1:27178] model buffer size =    33.41 MiB",
+            "0.04.772.530 I load_tensors: RPC0[127.0.0.1:38580] model buffer size =    34.61 MiB",
+            "0.07.734.287 I llama_kv_cache:      CUDA0 KV buffer size =     1.12 MiB",
+            "0.07.878.680 I llama_kv_cache: RPC0[127.0.0.1:27178] KV buffer size =    15.75 MiB",
+            "0.08.180.366 I llama_kv_cache: RPC0[127.0.0.1:38580] KV buffer size =    16.88 MiB",
+            "0.11.978.026 I sched_reserve: RPC0[127.0.0.1:27178] compute buffer size =     4.01 MiB",
+            "0.11.978.037 I sched_reserve: RPC0[127.0.0.1:38580] compute buffer size =     4.01 MiB",
+            "0.11.978.038 I sched_reserve:      CUDA0 compute buffer size =     2.41 MiB"
+          ],
+          "context": 512,
+          "files": {},
+          "load_s": 16.754,
+          "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+          "model_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                14
+              ],
+              "machine": "east",
+              "memory_free": 17179869184,
+              "memory_needed": 841777830,
+              "weight_bytes": 35004672
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                14,
+                29
+              ],
+              "machine": "west",
+              "memory_free": 17179869184,
+              "memory_needed": 844327667,
+              "weight_bytes": 36253440
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                29,
+                30
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 868952972,
+              "weight_bytes": 62491392
+            }
+          ],
+          "vision": false,
+          "weights": 103668480
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "The capital of France is Paris.",
+                "correct": true,
+                "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+                "first_s": 1.4784,
+                "question": 0,
+                "sent": 1798542217.7302,
+                "tokens": 8,
+                "wall_s": 4.5423
+              }
+            ],
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 3855509,
+                  "rtt_ms": 70.696,
+                  "sent_bytes": 130079530
+                },
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 3425309,
+                  "rtt_ms": 40.711,
+                  "sent_bytes": 132439418
+                }
+              ],
+              "memory_used_mib": 155,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Japan is Tokyo.",
+                "correct": true,
+                "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+                "first_s": 3.6854,
+                "question": 1,
+                "sent": 1798542217.8958,
+                "tokens": 8,
+                "wall_s": 5.1527
+              }
+            ],
+            "deployment": "d3",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "GCP",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 284,
+              "node": "east",
+              "placement_source": "system vendor",
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Italy is Rome.",
+                "correct": true,
+                "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+                "first_s": 3.8311,
+                "question": 2,
+                "sent": 1798542217.7302,
+                "tokens": 8,
+                "wall_s": 5.2982
+              }
+            ],
+            "deployment": "d3",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 4
+              },
+              "memory_used_mib": 335,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22374 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 3471036,
+            "rtt_ms": 71.496,
+            "sent_bytes": 128088796
+          },
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 3054453,
+            "rtt_ms": 41.034,
+            "sent_bytes": 130476629
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 1.3359,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542282.5549,
+          "tokens": 8,
+          "wall_s": 3.3112
+        },
+        {
+          "answer": "The capital city of Japan is Tokyo.",
+          "correct": true,
+          "digest": "426d543c5342dcf3018627d22a9d7852e2ae9f9d61f8d2e90e5e7aa20507a2ee",
+          "first_s": 1.334,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 38,
+          "question": 1,
+          "sent": 1798542285.8663,
+          "tokens": 9,
+          "wall_s": 2.2801
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 1.3811,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542288.1465,
+          "tokens": 8,
+          "wall_s": 2.207
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 1.3581,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 50,
+          "question": 0,
+          "sent": 1798542290.3536,
+          "tokens": 8,
+          "wall_s": 2.1875
+        },
+        {
+          "answer": "The capital of Japan is Tokyo.",
+          "correct": true,
+          "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+          "first_s": 1.3681,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 57,
+          "question": 1,
+          "sent": 1798542292.5412,
+          "tokens": 8,
+          "wall_s": 2.2034
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 0.3142,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542294.7448,
+          "tokens": 8,
+          "wall_s": 1.1484
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 0.2508,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542295.8933,
+          "tokens": 8,
+          "wall_s": 1.143
+        }
+      ]
+    },
+    {
+      "client": "release",
+      "files": {
+        "libggml-rpc.so": "f0a20c32f8d88b6636eae34dee618e386223319f1a4001fc319a9f01fdef22b8",
+        "libllama.so.1": "011e52764ab70605aba501824a34e57b70a41b93fdd9a4e3312755f855a504f7",
+        "llama-server": "1233aa861b16df05ab289e55e8b9233aebba9958ea1a643ac4bf9f61677d498b"
+      },
+      "group": {
+        "layout": {
+          "buffers": [
+            "0.04.780.310 I load_tensors: offloaded 31/31 layers to GPU",
+            "0.04.780.329 I load_tensors:        CUDA0 model buffer size =    30.91 MiB",
+            "0.04.780.330 I load_tensors: RPC0[127.0.0.1:18476] model buffer size =    34.61 MiB",
+            "0.04.780.331 I load_tensors: RPC0[127.0.0.1:38772] model buffer size =    33.41 MiB",
+            "0.07.781.008 I llama_kv_cache:      CUDA0 KV buffer size =     1.12 MiB",
+            "0.07.865.803 I llama_kv_cache: RPC0[127.0.0.1:18476] KV buffer size =    16.88 MiB",
+            "0.08.553.765 I llama_kv_cache: RPC0[127.0.0.1:38772] KV buffer size =    15.75 MiB",
+            "0.11.967.102 I sched_reserve: RPC0[127.0.0.1:38772] compute buffer size =     4.01 MiB",
+            "0.11.967.115 I sched_reserve: RPC0[127.0.0.1:18476] compute buffer size =     4.01 MiB",
+            "0.11.967.116 I sched_reserve:      CUDA0 compute buffer size =     2.41 MiB"
+          ],
+          "context": 512,
+          "files": {},
+          "load_s": 18.747,
+          "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+          "model_sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+          "projector_sha256": null,
+          "slots": 3,
+          "stages": [
+            {
+              "backend": "CUDA",
+              "layers": [
+                0,
+                14
+              ],
+              "machine": "east",
+              "memory_free": 17179869184,
+              "memory_needed": 841777830,
+              "weight_bytes": 35004672
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                14,
+                29
+              ],
+              "machine": "west",
+              "memory_free": 17179869184,
+              "memory_needed": 844327667,
+              "weight_bytes": 36253440
+            },
+            {
+              "backend": "CUDA",
+              "layers": [
+                29,
+                30
+              ],
+              "machine": "host",
+              "memory_free": 8589934592,
+              "memory_needed": 868952972,
+              "weight_bytes": 62491392
+            }
+          ],
+          "vision": false,
+          "weights": 103668480
+        },
+        "nodes": [
+          {
+            "answers": [
+              {
+                "answer": "The capital of France is Paris.",
+                "correct": true,
+                "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+                "first_s": 3.4791,
+                "question": 0,
+                "sent": 1798542319.9756,
+                "tokens": 8,
+                "wall_s": 8.4503
+              }
+            ],
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cloud": "CLOUD_PROVIDER_AWS",
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "Tesla T4",
+                "total": 15360,
+                "used": 3
+              },
+              "links": [
+                {
+                  "connection": "relay",
+                  "name": "east",
+                  "received_bytes": 5414374,
+                  "rtt_ms": 75.301,
+                  "sent_bytes": 174962079
+                },
+                {
+                  "connection": "relay",
+                  "name": "west",
+                  "received_bytes": 4886131,
+                  "rtt_ms": 45.008,
+                  "sent_bytes": 178699713
+                }
+              ],
+              "memory_used_mib": 155,
+              "node": "host",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "requests": 3
+            },
+            "index": 0
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Japan is Tokyo.",
+                "correct": true,
+                "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+                "first_s": 7.5783,
+                "question": 1,
+                "sent": 1798542320.1501,
+                "tokens": 8,
+                "wall_s": 9.0371
+              }
+            ],
+            "deployment": "d4",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "GCP",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "595.91.07",
+                "name": "NVIDIA L4",
+                "total": 23034,
+                "used": 0
+              },
+              "memory_used_mib": 284,
+              "node": "east",
+              "placement_source": "system vendor",
+              "provisioner": "Lightning AI",
+              "region": null,
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA L4 (22565 MiB, 22371 MiB free)"
+              ]
+            },
+            "index": 1
+          },
+          {
+            "answers": [
+              {
+                "answer": "The capital of Italy is Rome.",
+                "correct": true,
+                "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+                "first_s": 7.7325,
+                "question": 2,
+                "sent": 1798542319.976,
+                "tokens": 8,
+                "wall_s": 9.1914
+              }
+            ],
+            "deployment": "d4",
+            "identity": {
+              "binary": "2eb84cd1bbe32d51fb93c655ae360d2d6eb65fd883aaa8c7a0ee712a02fdc1cf",
+              "cached_bytes": 0,
+              "cloud": "CLOUD_PROVIDER_OCI",
+              "direct_tensors": 0,
+              "gpu": {
+                "driver": "620.70.10",
+                "name": "NVIDIA A10",
+                "total": 23028,
+                "used": 4
+              },
+              "memory_used_mib": 335,
+              "node": "west",
+              "provisioner": "Modal",
+              "region": "us-west",
+              "region_id": null,
+              "rpc_device": [
+                "CUDA0: NVIDIA A10 (22609 MiB, 22374 MiB free)"
+              ]
+            },
+            "index": 2
+          }
+        ],
+        "participants": 3,
+        "provisioners": [
+          "Modal",
+          "Lightning AI",
+          "Modal"
+        ],
+        "ready_links": [
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 5032641,
+            "rtt_ms": 70.578,
+            "sent_bytes": 173064322
+          },
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 4511465,
+            "rtt_ms": 40.214,
+            "sent_bytes": 176799388
+          }
+        ],
+        "verified": true
+      },
+      "samples": [
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 3.3486,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542348.4448,
+          "tokens": 8,
+          "wall_s": 7.1948
+        },
+        {
+          "answer": "The capital city of Japan is Tokyo.",
+          "correct": true,
+          "digest": "426d543c5342dcf3018627d22a9d7852e2ae9f9d61f8d2e90e5e7aa20507a2ee",
+          "first_s": 3.3527,
+          "prompt_digest": "b3f0b38bc5c0a778af532abaf0b78dda27a914f8641597d985b3244adc6ec982",
+          "prompt_tokens": 38,
+          "question": 1,
+          "sent": 1798542355.6397,
+          "tokens": 9,
+          "wall_s": 4.3024
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 3.3924,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542359.9422,
+          "tokens": 8,
+          "wall_s": 4.2154
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 3.3688,
+          "prompt_digest": "ebf69cc191b9974bfb98fc7d11dd8af0a2cb3713cc4cf42bf26df46e3002cdcb",
+          "prompt_tokens": 50,
+          "question": 0,
+          "sent": 1798542364.1578,
+          "tokens": 8,
+          "wall_s": 4.2135
+        },
+        {
+          "answer": "The capital of Japan is Tokyo.",
+          "correct": true,
+          "digest": "ca4d29067163397ce60d3669bc92df5abc918f188f7fd3c75406e211dfc5fb20",
+          "first_s": 3.3822,
+          "prompt_digest": "fd7a3afc025b3433ee343ac2a4cc408059f42034075d39e2a8a42774e5cac81e",
+          "prompt_tokens": 57,
+          "question": 1,
+          "sent": 1798542368.3714,
+          "tokens": 8,
+          "wall_s": 4.2166
+        },
+        {
+          "answer": "The capital of France is Paris.",
+          "correct": true,
+          "digest": "a1b7eb2ee7a6aded8dda4e6cf30826f5afffb28a5597ee9389e91eb326d4e319",
+          "first_s": 0.3191,
+          "prompt_digest": "115049a298532be2f181edb03f766770c0db84c22aff39003fec340deaec7545",
+          "prompt_tokens": 37,
+          "question": 0,
+          "sent": 1798542372.5881,
+          "tokens": 8,
+          "wall_s": 1.1561
+        },
+        {
+          "answer": "The capital of Italy is Rome.",
+          "correct": true,
+          "digest": "6262e19362c7c336b3d78321d1ea18d7660b9fb46f1f311964bc2498eb07cb08",
+          "first_s": 0.2626,
+          "prompt_digest": "813e1a25b3572fce05f60e6b2d3020a07b336f8476f2a031798a293dec48f7e2",
+          "prompt_tokens": 69,
+          "question": 2,
+          "sent": 1798542373.7443,
+          "tokens": 8,
+          "wall_s": 1.108
+        }
+      ]
+    }
+  ],
+  "verified": true
+}
