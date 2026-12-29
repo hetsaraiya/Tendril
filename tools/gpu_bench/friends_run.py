@@ -38,6 +38,22 @@ VISION_CAPS = ("2150MiB", "1130MiB", "1130MiB")
 # One nonempty remote block keeps the two-network smoke test small and
 # makes its egress predictable. This is a connectivity and quality test.
 PAIR_CAPS = ("4096MiB", "900MiB")
+# The host models the usable share of a smaller unified-memory participant.
+# The worker budgets for Bolt follow examples/friends.toml, irrespective of
+# actual physical GPU capacity. In every case the file exceeds each budget.
+CAPACITY = {
+    "granite": {"caps": ("2GiB", "1675MiB", "1675MiB"), "ctx": 1024, "blocks": 40,
+                "egress_mib": 1950, "remote_gb": 1.6},
+    "bolt74_iq3": {"caps": ("8GiB", "14221MiB", "14221MiB"), "ctx": 2048, "blocks": 88,
+                   "egress_mib": 3200, "remote_gb": 26},
+    "qwen4": {"caps": ("8GiB", "10GiB", "10GiB"), "ctx": 2048, "blocks": 40,
+              "egress_mib": 3600, "remote_gb": 18},
+}
+
+
+def case_files(case, vision):
+    return {name: f["sha256"] for name, f in w.MANIFEST["models"][case]["files"].items()
+            if vision or not name.startswith("mmproj")}
 
 
 def pinned_source(spec):
@@ -62,6 +78,24 @@ def check_answer(a, index, vision=False):
     require(a["tokens"] > 0 and 0 <= a["first_s"] <= a["wall_s"], "incomplete chat")
 
 
+def verify_buffers(layout, count, blocks):
+    """Use the engine's physical allocations independently of the planned split."""
+    devices = {}
+    offloads = []
+    for line in layout["buffers"]:
+        fraction = re.search(r"offloaded (\d+)/(\d+) layers", line)
+        if fraction:
+            offloads.append(tuple(map(int, fraction.groups())))
+        hit = re.search(r"(CUDA0|RPC\d+\[[^\]]+\]) model buffer size\s*=\s*([\d.]+) MiB", line)
+        if hit and float(hit[2]) > 0:
+            require(hit[1] not in devices, "duplicate device buffer")
+            devices[hit[1]] = float(hit[2])
+    # The output layer is also marked offloaded in b13733.
+    require(offloads == [(blocks + 1, blocks + 1)], "incomplete layer offload")
+    require(len(devices) == count and "CUDA0" in devices, "missing physical weight buffers")
+    return sum(devices.values())
+
+
 def matches_control(result):
     require(len(result["control"]) == len(PROMPTS), "missing control")
     vision = bool(result["layout"].get("vision"))
@@ -83,6 +117,10 @@ def validate(result, *, pair=False):
     info = [m["identity"] for m in nodes]
     require(len({m["cloud"] for m in info if m.get("cloud")}) == size, "need distinct cloud networks")
     require(len({m["gpu"]["name"] for m in info}) == size, "need distinct GPUs")
+    placements = (("AWS", "T4"), ("GCP", "L4"), ("OCI", "A10"))
+    for member, (cloud, gpu) in zip(info, placements[:size], strict=True):
+        require(member["cloud"].removeprefix("CLOUD_PROVIDER_") == cloud and gpu in member["gpu"]["name"],
+                "unexpected cloud or GPU")
     require(len({m["binary"] for m in info}) == 1, "different builds")
     require(all(m["memory_used_mib"] > m["gpu"]["used"] for m in info), "no GPU memory increase")
     for m in info[1:]:
@@ -98,8 +136,26 @@ def validate(result, *, pair=False):
                 for link in links), "missing private relay traffic")
     layout = result["layout"]
     vision = bool(layout.get("vision"))
+    scenario = result.get("case")
     require(not pair or vision, "pair is an image test")
-    if vision:
+    if scenario:
+        require(scenario in CAPACITY and vision == (scenario == "qwen4"), "wrong capacity case")
+        settings = CAPACITY[scenario]
+        expected = case_files(scenario, vision)
+        require(layout.get("files") == expected and layout["model_sha256"] == expected[min(expected)],
+                "missing or incorrect files")
+        require(layout["context"] == settings["ctx"], "wrong context")
+        limits = {}
+        for m, cap in zip(info, settings["caps"], strict=True):
+            limits[m["node"]] = int(cap[:-3]) << (30 if cap.endswith("GiB") else 20)
+        require(all(s["memory_free"] <= limits.get(s["machine"], 0) for s in layout["stages"]),
+                "advertised capacity exceeds configured budget")
+        require(all(layout["weights"] > s["memory_free"] for s in layout["stages"]),
+                "one budget fits the entire model")
+        if scenario == "bolt74_iq3":
+            require(all(layout["weights"] > (m["gpu"]["total"] << 20) for m in info),
+                    "one physical card fits the whole model")
+    elif vision:
         require(layout["model_sha256"] == VISION["files"]["LFM3-VL-2B-Q4_K_M.gguf"]["sha256"],
                 "incorrect vision model")
         require(layout["projector_sha256"] == VISION["files"]["mmproj-LFM3-VL-2B-F16.gguf"]["sha256"],
@@ -115,19 +171,17 @@ def validate(result, *, pair=False):
         require(a == cursor and a < b and s["backend"] == "CUDA", "invalid layer coverage")
         require(0 < s["weight_bytes"] <= s["memory_needed"] <= s["memory_free"], "over budget")
         cursor = b
-    require(cursor == (24 if vision else 30), "incomplete model")
-    devices = set()
-    for line in layout["buffers"]:
-        hit = re.search(r"(CUDA0|RPC\d+\[[^\]]+\]) model buffer size\s*=\s*([\d.]+) MiB", line)
-        if hit and float(hit[2]) > 0:
-            devices.add(hit[1])
-    require(len(devices) == size and "CUDA0" in devices, "missing physical weight buffers")
+    require(cursor == (CAPACITY[scenario]["blocks"] if scenario else (24 if vision else 30)), "incomplete model")
+    buffer_mib = verify_buffers(layout, size, cursor)
+    if scenario == "bolt74_iq3":
+        require(buffer_mib > max(m["gpu"]["total"] for m in info),
+                "measured GPU weight buffers fit one card")
     turns = len(nodes[0]["answers"])
     require(turns and all(len(m["answers"]) == turns for m in nodes), "incomplete chat round")
     require(info[0]["requests"] == size * turns, "inconsistent request counts")
     for round_index, turn in enumerate(zip(*(m["answers"] for m in nodes), strict=True)):
         for index, answer in enumerate(turn):
-            case = (index + round_index) % 3 if vision else index
+            case = (index + round_index) % 3 if vision or scenario else index
             check_answer(answer, case, vision)
         require(max(a["sent"] for a in turn) < min(a["sent"] + a["wall_s"] for a in turn),
                 "chat requests did not overlap")
@@ -241,8 +295,10 @@ class Node:
                 region_id=os.environ.get("MODAL_REGION_ID"),
             )
 
-    def start(self, url, auth, invite=None, slots=3, *, vision=False, prefetch=None):
+    def start(self, url, auth, invite=None, slots=3, *, vision=False, prefetch=None, case=None):
         self.pair = slots == 2
+        self.case = case
+        self.capacity = CAPACITY.get(case)
         if self.pair and not self.index:
             # Bound the smoke test. First chat includes cold kernel setup.
             self.env["TENDRIL_LLAMA_SERVER"] = str(w.observe_engine(self.root, self.server, ("--no-warmup",)))
@@ -253,11 +309,14 @@ class Node:
                 args.extend(["--prefetch", prefetch])
         else:
             self.env["TENDRIL_TOKEN"] = self.token
-            args = ["serve", "--friends", str(slots), "--context", "512"]
+            context = self.capacity["ctx"] if self.capacity else 512
+            args = ["serve", "--friends", str(slots), "--context", str(context)]
         self.env["TENDRIL_RELAY_TOKEN_FILE"] = str(private_file(self.root / "client-auth", auth))
         cap = ("16GiB" if self.index else "8GiB") if self.gpu else "2GiB"
         if vision and self.gpu:
             cap = (PAIR_CAPS if self.pair else VISION_CAPS)[self.index]
+        if self.capacity:
+            cap = self.capacity["caps"][self.index]
         self.proc = child(
             self.stack,
             [
@@ -309,6 +368,8 @@ class Node:
     def load(self, model, seconds, projector=None):
         start = time.monotonic()
         req = {"model": str(model), "engine": "llama.cpp"}
+        if self.capacity:
+            req["text_only"] = not projector
         plan = w.control(self.port, "plan", self.token, req)
         require(plan["fits"], "placement rejected: " + str(plan.get("reason")))
         stages = plan["stages"]
@@ -329,16 +390,28 @@ class Node:
         if self.gpu:
             remote = sum(s["weight_bytes"] for s in stages if not s["serves_api"])
             limit = 55_000_000 if self.pair else (600_000_000 if projector else 110_000_000)
+            if self.capacity:
+                require(all(plan["weight_bytes"] > s["memory_free"] for s in stages), "model fits one budget")
+                limit = self.capacity["remote_gb"] * 1e9
             require(remote <= limit, "large transfer refused")
+            print("Planned blocks", [s["layers"] for s in stages], "assigned remote bytes", remote, flush=True)
         w.control(self.port, "models", self.token, dict(req, expect_version=plan["pool_version"]))
 
+        next_report = start + 30
+
         def check():
+            nonlocal next_report
             state = self.status()
             if self.gpu:
-                require(sum(m["sent_bytes"] for m in state["machines"] if not m["local"])
-                        < (120 if self.pair else 760) << 20,
+                limit = self.capacity["egress_mib"] if self.capacity else (120 if self.pair else 760)
+                sent = sum(m["sent_bytes"] for m in state["machines"] if not m["local"])
+                require(sent < limit << 20,
                         "network budget exhausted")
             d = state["deployments"][0]
+            if self.gpu and time.monotonic() >= next_report:
+                print("Loading", round(time.monotonic() - start), "seconds, sent", sent,
+                      [(r["id"], r["state"], r["done"], r["total"]) for r in d["roles"]], flush=True)
+                next_report = time.monotonic() + 30
             require(d["status"] != "failed", "model load failed")
             if d["status"] == "ready":
                 require(all(r["state"] == "ready" for r in d["roles"]), "a role failed")
@@ -346,15 +419,20 @@ class Node:
             return False
 
         wait_until(check, seconds, "model readiness timeout")
+        load_s = round(time.monotonic() - start, 3)
+        # w.weights checks each pinned SHA-256 while fetching. Reuse those
+        # digests without a second 33 GB read in the timed GPU allocation.
+        files = case_files(self.case, bool(projector)) if self.capacity else {}
         return {
             "model": model.name,
-            "model_sha256": w.digest(model),
+            "files": files,
+            "model_sha256": files[model.name] if files else w.digest(model),
             "vision": plan["vision"],
-            "projector_sha256": w.digest(projector) if projector else None,
+            "projector_sha256": (files[projector.name] if files else w.digest(projector)) if projector else None,
             "weights": plan["weight_bytes"],
             "slots": plan["concurrency"],
             "context": plan["context"],
-            "load_s": round(time.monotonic() - start, 3),
+            "load_s": load_s,
             "stages": [
                 {k: s[k] for k in ("machine", "backend", "layers", "weight_bytes", "memory_needed", "memory_free")}
                 for s in stages
@@ -379,7 +457,9 @@ class Node:
             "cache_prompt": False,
             "stream_options": {"include_usage": True},
         }
-        if vision:
+        if self.capacity:
+            body.update(w.chat_options(None, 32))
+        elif vision:
             body.update(w.chat_options(None, 16))
         time.sleep(max(0, start_time - time.time()))
         sent = time.time()
@@ -387,7 +467,8 @@ class Node:
         parts = []
         count = None
         done = False
-        with w.post(port or self.port, "v1/chat/completions", body, timeout=124 if vision else 45) as response:
+        timeout = 350 if self.capacity else (200 if vision else 75)
+        with w.post(port or self.port, "v1/chat/completions", body, timeout=timeout) as response:
             for line in response:
                 if not line.startswith(b"data:"):
                     continue
@@ -462,7 +543,7 @@ class Node:
             "-ngl",
             "999",
             "-c",
-            "1536",
+            str(3 * self.capacity["ctx"]) if self.capacity else "1536",
             "-np",
             "3",
             "--no-webui",

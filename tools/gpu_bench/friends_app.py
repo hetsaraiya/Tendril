@@ -19,8 +19,9 @@ import modal
 
 app = modal.App("tendril-friends-cross-cloud")
 profile = os.environ.get("BENCH_FRIENDS", "text")
-if profile not in {"text", "vision", "pair", "series"}:
-    raise ValueError("BENCH_FRIENDS should be text, vision, pair or series")
+capacity_cases = {"granite", "qwen4", "bolt74_iq3"}
+if profile not in {"text", "vision", "pair", "series"} | capacity_cases:
+    raise ValueError("unknown BENCH_FRIENDS profile")
 image = modal.Image.from_registry("ubuntu:24.04", add_python="3.12").apt_install(
     "ca-certificates", "libgomp1", "libcurl4t64"
 )
@@ -44,10 +45,15 @@ limits = {
 if profile == "pair":
     limits["startup_timeout"] = 12
 else:
-    limits["region"] = "us" if profile in {"vision", "series"} else "us-east"
+    limits["region"] = "us-east" if profile == "text" else "us"
     limits["startup_timeout"] = 25
 member_timeout = {"pair": 175, "series": 510}.get(profile, 180)
 host_timeout = {"pair": 210, "series": 660}.get(profile, 240)
+if profile in capacity_cases:
+    # Limit the bill even on slow cold starts and use one isolated disk per
+    # machine. The largest file is ~32 GB and must fit on the host alone.
+    limits.update(cpu=(1, 4), memory=(2048, 12288))
+    member_timeout, host_timeout = ((660, 840) if profile == "granite" else (1920, 2340))
 CLOUDS = ("AWS", "GCP", "OCI")
 GPUS = ("T4", "L4", "A10")
 
@@ -116,17 +122,18 @@ def guest(q, index):
         root = Path(folder)
         inbox = str(index)
         try:
-            _run, _, node, _, _ = prepare(root, stack, index)
-            url, auth, invite, vision, slots, series, prefetch = q.get(timeout=15, partition=inbox)
-            source = _run.pinned_source(_run.VISION) if prefetch else None
-            node.start(url, auth, invite, slots=slots, vision=vision, prefetch=source)
-            sync = q.get(timeout=340 if series else 148, partition=inbox)
+            run, w, node, _, _ = prepare(root, stack, index)
+            url, auth, invite, vision, slots, series, prefetch, scenario = q.get(timeout=15, partition=inbox)
+            spec = w.MANIFEST["models"][scenario] if scenario else run.VISION
+            source = run.pinned_source(spec) if prefetch else None
+            node.start(url, auth, invite, slots=slots, vision=vision, prefetch=source, case=scenario)
+            sync = q.get(timeout=1560 if scenario else (340 if series else 148), partition=inbox)
             data = []
             while sync:
-                case = (index + len(data)) % 3 if vision else index
+                case = (index + len(data)) % 3 if vision or scenario else index
                 data.append(node.ask(case, sync, vision=vision))
                 q.put({"index": index, "identity": node.snapshot(), "answers": data}, partition="done")
-                sync = q.get(timeout=150 if series else 60, partition=inbox)
+                sync = q.get(timeout=360 if scenario else (150 if series else 60), partition=inbox)
             return True
         except Exception as e:  # noqa: BLE001 - redact errors before they leave the private job
             q.put({"error": type(e).__name__, "node": index, "log": diagnostics(root)}, partition="errors")
@@ -145,17 +152,20 @@ def a10_member(q):
 
 
 @app.function(gpu="T4", timeout=host_timeout, **limits)
-def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool):
+def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario: str):
     start = time.monotonic()
     slots = 2 if pair else 3
-    result = {"participants": slots, "no_warmup": pair, "series": series, "prefetch": prefetch}
+    result = {"participants": slots, "no_warmup": pair, "series": series, "prefetch": prefetch, "case": scenario}
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
         root = Path(folder)
         pending = {}
         try:
-            run, w, host, server, download = prepare(root, stack, 0, overlap=vision and (pair or series))
+            run, w, host, server, download = prepare(root, stack, 0, overlap=vision and not scenario and (pair or series))
             projector = None
-            if vision:
+            if scenario:
+                weights, projector = w.weights(root, scenario, vision)
+                run.require(vision == bool(projector), "missing capacity model projector")
+            elif vision:
                 weights, projector = download.result() if download else w.weights(root, "vision", True)
                 run.require(projector, "missing vision projector")
             else:
@@ -171,14 +181,15 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool):
             auth = run.relay(stack, root, relay_exe, port, ingress=True)
             relay = stack.enter_context(modal.forward(port))
             # Stand up and authenticate the relay before requesting guest GPUs.
-            invite = host.start(relay.url, auth, slots=slots, vision=vision)
+            invite = host.start(relay.url, auth, slots=slots, vision=vision, case=scenario)
             print("Host connected to private TLS relay", flush=True)
             q = stack.enter_context(modal.Queue.ephemeral())
             members = (l4_member,) if pair else (l4_member, a10_member)
+            spawned = time.monotonic()
             for i, fn in enumerate(members, 1):
-                q.put((relay.url, auth, invite, vision, slots, series, prefetch), partition=str(i))
+                q.put((relay.url, auth, invite, vision, slots, series, prefetch, scenario), partition=str(i))
                 pending[i] = fn.spawn(q)
-            until = time.monotonic() + 68
+            until = time.monotonic() + (120 if scenario else 68)
             while not host.connected(slots):
                 issue = q.get(block=False, partition="errors")
                 if issue:
@@ -190,19 +201,25 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool):
             result["admitted_s"] = round(elapsed, 3)
             print("All participants admitted after", round(elapsed, 2), "seconds", flush=True)
             deadline = 290 if series else min(122 if vision else 105, 170 - elapsed)
+            if scenario:
+                deadline = 420 if scenario == "granite" else 1420
             result["layout"] = host.load(weights, deadline, projector)
             result["ready_links"] = host.snapshot()["links"]
             print("Sent bytes through readiness", sum(m["sent_bytes"] for m in result["ready_links"]), flush=True)
             print("One GGUF loaded on all participants", json.dumps(result["layout"]), flush=True)
             answers = []
             for turn in range(7 if series else (1 if pair else 2)):
-                if turn and time.monotonic() - start > (425 if series else (153 if vision else 145)):
+                if scenario:
+                    if turn and (time.monotonic() - spawned > (535 if scenario == "granite" else 1760)
+                                 or time.monotonic() - start > (680 if scenario == "granite" else 2130)):
+                        break
+                elif turn and time.monotonic() - start > (425 if series else (153 if vision else 145)):
                     break
                 sync = time.time() + 1.25
                 for i in pending:
                     q.put(sync, partition=str(i))
-                answers.append(host.ask(turn % 3 if vision else 0, sync, vision=vision))
-                guests = [q.get(timeout=125 if series else 40, partition="done") for _ in pending]
+                answers.append(host.ask(turn % 3 if vision or scenario else 0, sync, vision=vision))
+                guests = [q.get(timeout=350 if scenario else (125 if series else 40), partition="done") for _ in pending]
                 result["nodes"] = [
                     {"index": 0, "identity": host.snapshot(), "answers": answers.copy()},
                     *sorted(guests, key=lambda m: m["index"]),
@@ -218,7 +235,10 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool):
             result["verified"] = True
             # Collect the reference after releasing the guest GPUs. A slow
             # cold start on the control must not mask a working split.
-            if (series and time.monotonic() - start < 480) or (not vision and time.monotonic() - start < 172):
+            if scenario in ("", "granite") and (
+                (series and time.monotonic() - start < (650 if scenario else 480)) or
+                (not vision and time.monotonic() - start < 172)
+            ):
                 try:
                     host.proc.send_signal(run.signal.SIGINT)
                     host.proc.wait(timeout=8)
@@ -244,16 +264,29 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool):
                 with contextlib.suppress(Exception):
                     call.cancel(terminate_containers=True)
         result["elapsed_s"] = round(time.monotonic() - start, 3)
+        # The local client can vanish during a long, detached load. Keep
+        # only validated public benchmark data in the coordinator's logs.
+        # Short records survive providers that cap individual log lines.
+        if scenario and result["verified"]:
+            record = json.dumps(result, sort_keys=True)
+            for offset in range(0, len(record), 1200):
+                print("FRIENDS_EVIDENCE", offset, json.dumps(record[offset:offset + 1200]), flush=True)
         return result
 
 
 @app.local_entrypoint()
-def main(vision: bool = False, pair: bool = False, series: bool = False, prefetch: bool = False):
-    if series != (profile == "series") or pair != (profile == "pair") or (not series and vision != (profile != "text")):
-        raise ValueError("Match BENCH_FRIENDS to --vision, --vision --pair, or --series [--vision]")
-    if prefetch and not (series and vision):
-        raise ValueError("Direct fetch comparison requires --series --vision --prefetch")
-    result = coordinator.remote(vision, pair, series, prefetch)
+def main(vision: bool = False, pair: bool = False, series: bool = False, prefetch: bool = False, case: str = ""):
+    if profile in capacity_cases or case:
+        if case != profile or case not in capacity_cases or not series or pair or vision != (case == "qwen4"):
+            raise ValueError("Set BENCH_FRIENDS to the --case, pass --series and enable --vision only for qwen4")
+        if case != "granite" and not prefetch:
+            raise ValueError("Large paid runs require --prefetch to limit host egress")
+    else:
+        if series != (profile == "series") or pair != (profile == "pair") or (not series and vision != (profile != "text")):
+            raise ValueError("Match BENCH_FRIENDS to --vision, --vision --pair, or --series [--vision]")
+        if prefetch and not (series and vision):
+            raise ValueError("Direct fetch comparison requires --series --vision --prefetch")
+    result = coordinator.remote(vision, pair, series, prefetch, case)
     print("FRIENDS_RESULT", json.dumps(result, sort_keys=True), flush=True)
     if not result["verified"]:
         raise RuntimeError("Cross-cloud evidence incomplete")

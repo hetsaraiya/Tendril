@@ -92,6 +92,36 @@ BENCH_FRIENDS=series modal run tools/gpu_bench/friends_app.py --series --vision
 BENCH_FRIENDS=series modal run tools/gpu_bench/friends_app.py --series --vision --prefetch
 ```
 
+The capacity tests set a separate limit on each participant. Start with
+Granite 4.2 3B. Its 2.24 GB of weights exceed each **configured** budget
+(2 GiB on the T4, 1,675 MiB each on the L4 and A10). The solo reference
+removes that limit. The second command changes how the weights arrive.
+Keep the binary, model revision, number of slots, context and assignments
+fixed. Compare bytes at readiness separately from the time to load.
+
+```bash
+BENCH_FRIENDS=granite modal run tools/gpu_bench/friends_app.py --series --case granite
+BENCH_FRIENDS=granite modal run tools/gpu_bench/friends_app.py --series --case granite --prefetch
+```
+
+For the larger runs use a host with room for the entire file on disk.
+Bolt uses text only and budgets of 8 GiB, 14,221 MiB and 14,221 MiB.
+The check requires the measured GPU weight buffers together to exceed the
+physical memory on **every** card. Qwen4 uses a vision projector, budgets
+of 8, 10 and 10 GiB and lazy loading. Its disk size alone does not establish
+a physical GPU capacity result. Neither large run starts a solo control.
+
+```bash
+BENCH_FRIENDS=bolt74_iq3 modal run tools/gpu_bench/friends_app.py --series --case bolt74_iq3 --prefetch
+BENCH_FRIENDS=qwen4 modal run tools/gpu_bench/friends_app.py --series --case qwen4 --vision --prefetch
+```
+
+The host and two workers have separate timeouts. Granite allows 840 s
+on the host and 660 s per worker. Each large test allows 2,340 s on
+the host and 1,920 s per worker. The harness checks the host's relay
+traffic during loading and stops on excessive uploads. These timeouts
+and transfer checks do not impose a provider spending cap.
+
 The earlier `BENCH_FRIENDS=vision` with `--vision` allowed all US regions.
 The `pair` profile with `--vision --pair` used a 4,096 MiB host budget
 and a 900 MiB worker budget. It skipped the empty engine warm-up.

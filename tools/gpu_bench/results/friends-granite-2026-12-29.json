@@ -1,0 +1,415 @@
+{
+  "admitted_s": 75.717,
+  "case": "granite",
+  "control": [
+    {
+      "answer": "Paris",
+      "correct": true,
+      "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+      "first_s": 0.1895,
+      "question": 0,
+      "sent": 1798532267.281,
+      "tokens": 2,
+      "wall_s": 0.2389
+    },
+    {
+      "answer": "Tokyo",
+      "correct": true,
+      "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+      "first_s": 0.0348,
+      "question": 1,
+      "sent": 1798532267.5201,
+      "tokens": 3,
+      "wall_s": 0.0635
+    },
+    {
+      "answer": "Rome",
+      "correct": true,
+      "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+      "first_s": 0.0343,
+      "question": 2,
+      "sent": 1798532267.5836,
+      "tokens": 3,
+      "wall_s": 0.0622
+    }
+  ],
+  "elapsed_s": 317.55,
+  "layout": {
+    "buffers": [
+      "0.02.749.414 I load_tensors: offloaded 41/41 layers to GPU",
+      "0.02.749.426 I load_tensors:        CUDA0 model buffer size =   751.30 MiB",
+      "0.02.749.427 I load_tensors: RPC0[127.0.0.1:46294] model buffer size =   612.81 MiB",
+      "0.02.749.428 I load_tensors: RPC0[127.0.0.1:49337] model buffer size =   634.73 MiB",
+      "1.02.587.041 I llama_kv_cache:      CUDA0 KV buffer size =    72.00 MiB",
+      "1.02.609.747 I llama_kv_cache: RPC0[127.0.0.1:46294] KV buffer size =    84.00 MiB",
+      "1.03.334.283 I llama_kv_cache: RPC0[127.0.0.1:49337] KV buffer size =    84.00 MiB",
+      "1.05.389.306 I sched_reserve: RPC0[127.0.0.1:49337] compute buffer size =    17.90 MiB",
+      "1.05.389.318 I sched_reserve: RPC0[127.0.0.1:46294] compute buffer size =    17.90 MiB",
+      "1.05.389.320 I sched_reserve:      CUDA0 compute buffer size =    17.90 MiB"
+    ],
+    "context": 1024,
+    "files": {
+      "granite-4.2-3b-Q4_K_M.gguf": "8312acc94ac25b150fc65c3677967a37561f3cf4f59b0bb592eba4456318c1ed"
+    },
+    "load_s": 131.451,
+    "model": "granite-4.2-3b-Q4_K_M.gguf",
+    "model_sha256": "8312acc94ac25b150fc65c3677967a37561f3cf4f59b0bb592eba4456318c1ed",
+    "projector_sha256": null,
+    "slots": 3,
+    "stages": [
+      {
+        "backend": "CUDA",
+        "layers": [
+          0,
+          14
+        ],
+        "machine": "east",
+        "memory_free": 1756364800,
+        "memory_needed": 1616747315,
+        "weight_bytes": 665559040
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          14,
+          28
+        ],
+        "machine": "west",
+        "memory_free": 1756364800,
+        "memory_needed": 1592619827,
+        "weight_bytes": 642580480
+      },
+      {
+        "backend": "CUDA",
+        "layers": [
+          28,
+          40
+        ],
+        "machine": "host",
+        "memory_free": 2147483648,
+        "memory_needed": 1971943936,
+        "weight_bytes": 932300800
+      }
+    ],
+    "vision": false,
+    "weights": 2240440320
+  },
+  "matches_control": true,
+  "no_warmup": false,
+  "nodes": [
+    {
+      "answers": [
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 51.566,
+          "question": 0,
+          "sent": 1798532158.9137,
+          "tokens": 2,
+          "wall_s": 77.6093
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 0.7912,
+          "question": 1,
+          "sent": 1798532238.7477,
+          "tokens": 3,
+          "wall_s": 5.544
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 0.7251,
+          "question": 2,
+          "sent": 1798532245.9808,
+          "tokens": 3,
+          "wall_s": 3.771
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 0.7213,
+          "question": 0,
+          "sent": 1798532251.3041,
+          "tokens": 2,
+          "wall_s": 1.7844
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 0.7214,
+          "question": 1,
+          "sent": 1798532254.8083,
+          "tokens": 3,
+          "wall_s": 1.8737
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 0.7224,
+          "question": 2,
+          "sent": 1798532258.3131,
+          "tokens": 3,
+          "wall_s": 1.9512
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 0.7221,
+          "question": 0,
+          "sent": 1798532261.81,
+          "tokens": 2,
+          "wall_s": 1.7921
+        }
+      ],
+      "identity": {
+        "binary": "aa10a700041183da86726c11fa9230f43c947a05d5fed704f467e9f74cae0439",
+        "cloud": "CLOUD_PROVIDER_AWS",
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "Tesla T4",
+          "total": 15360,
+          "used": 0
+        },
+        "links": [
+          {
+            "connection": "relay",
+            "name": "east",
+            "received_bytes": 8707572,
+            "rtt_ms": 544.493,
+            "sent_bytes": 698370407
+          },
+          {
+            "connection": "relay",
+            "name": "west",
+            "received_bytes": 8714983,
+            "rtt_ms": 2.376,
+            "sent_bytes": 674510079
+          }
+        ],
+        "memory_used_mib": 959,
+        "node": "host",
+        "region": "us-east",
+        "region_id": null,
+        "requests": 21
+      },
+      "index": 0
+    },
+    {
+      "answers": [
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 77.6399,
+          "question": 1,
+          "sent": 1798532158.9138,
+          "tokens": 3,
+          "wall_s": 78.1743
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 5.4524,
+          "question": 2,
+          "sent": 1798532238.7478,
+          "tokens": 3,
+          "wall_s": 5.737
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 3.6877,
+          "question": 0,
+          "sent": 1798532245.9806,
+          "tokens": 2,
+          "wall_s": 3.7996
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 1.814,
+          "question": 1,
+          "sent": 1798532251.3042,
+          "tokens": 3,
+          "wall_s": 2.0168
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 1.7707,
+          "question": 2,
+          "sent": 1798532254.8086,
+          "tokens": 3,
+          "wall_s": 1.9982
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 1.8674,
+          "question": 0,
+          "sent": 1798532258.3131,
+          "tokens": 2,
+          "wall_s": 1.9798
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 1.8213,
+          "question": 1,
+          "sent": 1798532261.8104,
+          "tokens": 3,
+          "wall_s": 2.0245
+        }
+      ],
+      "identity": {
+        "binary": "aa10a700041183da86726c11fa9230f43c947a05d5fed704f467e9f74cae0439",
+        "cached_bytes": 538705920,
+        "cloud": "CLOUD_PROVIDER_GCP",
+        "direct_tensors": 0,
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA L4",
+          "total": 23034,
+          "used": 4
+        },
+        "memory_used_mib": 965,
+        "node": "east",
+        "region": "us-west",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA L4 (22614 MiB, 22421 MiB free)"
+        ]
+      },
+      "index": 1
+    },
+    {
+      "answers": [
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 77.6112,
+          "question": 2,
+          "sent": 1798532158.9138,
+          "tokens": 3,
+          "wall_s": 78.1467
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 5.4238,
+          "question": 0,
+          "sent": 1798532238.7483,
+          "tokens": 2,
+          "wall_s": 5.5439
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 3.661,
+          "question": 1,
+          "sent": 1798532245.9805,
+          "tokens": 3,
+          "wall_s": 3.8691
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 1.7864,
+          "question": 2,
+          "sent": 1798532251.3036,
+          "tokens": 3,
+          "wall_s": 1.9894
+        },
+        {
+          "answer": "Paris",
+          "correct": true,
+          "digest": "5dd272b4f316b776a7b8e3d0894b37e1e42be3d5d3b204b8a5836cc50597a6b1",
+          "first_s": 1.7429,
+          "question": 0,
+          "sent": 1798532254.8086,
+          "tokens": 2,
+          "wall_s": 1.8737
+        },
+        {
+          "answer": "Tokyo",
+          "correct": true,
+          "digest": "ec2d191680171ca9603105aa2be38a46228a8e1c75e3ef0383c7ebbd1287110a",
+          "first_s": 1.84,
+          "question": 1,
+          "sent": 1798532258.3137,
+          "tokens": 3,
+          "wall_s": 2.048
+        },
+        {
+          "answer": "Rome",
+          "correct": true,
+          "digest": "d0d22019186582c6a842762ec016c71601d45dae437ec65a75799d86c8f392c0",
+          "first_s": 1.7937,
+          "question": 2,
+          "sent": 1798532261.8103,
+          "tokens": 3,
+          "wall_s": 1.997
+        }
+      ],
+      "identity": {
+        "binary": "aa10a700041183da86726c11fa9230f43c947a05d5fed704f467e9f74cae0439",
+        "cached_bytes": 517079040,
+        "cloud": "CLOUD_PROVIDER_OCI",
+        "direct_tensors": 0,
+        "gpu": {
+          "driver": "620.70.10",
+          "name": "NVIDIA A10",
+          "total": 23028,
+          "used": 3
+        },
+        "memory_used_mib": 989,
+        "node": "west",
+        "region": "us-east",
+        "region_id": null,
+        "rpc_device": [
+          "CUDA0: NVIDIA A10 (22609 MiB, 22375 MiB free)"
+        ]
+      },
+      "index": 2
+    }
+  ],
+  "participants": 3,
+  "prefetch": false,
+  "ready_links": [
+    {
+      "connection": "relay",
+      "name": "east",
+      "received_bytes": 1904022,
+      "rtt_ms": 63.568,
+      "sent_bytes": 683701966
+    },
+    {
+      "connection": "relay",
+      "name": "west",
+      "received_bytes": 1911447,
+      "rtt_ms": 2.866,
+      "sent_bytes": 659820028
+    }
+  ],
+  "series": true,
+  "verified": true
+}

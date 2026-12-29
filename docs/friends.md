@@ -227,6 +227,22 @@ also reduced host bytes but added 31 seconds to startup. These
 measurements count host traffic only. Every worker still has to download
 its weights from somewhere.
 
+The [Granite 4.2 3B run](../tools/gpu_bench/results/friends-granite-2026-12-29.json)
+limited the T4 to 2 GiB and the L4 and A10 to 1,675 MiB each. This put
+the 2.24 GB of weights above each planning budget. The same cards can
+fit the model individually with the limits removed. Both this run and
+[the direct-download run](../tools/gpu_bench/results/friends-granite-prefetch-2026-12-29.json)
+used the same binary, 14/14/12 blocks, three 1,024-token slots and all
+41 GPU layers including the output layer. In each run, all **21 replies**
+to three short geography questions matched the single-T4 control.
+
+Direct downloads of 84 tensors cut the host's upload through readiness
+from **1,343.52 MB to 261.84 MB** (80.5% less). Loading took 131.45 s
+and 102.06 s respectively. The T4 moved from the eastern to the western
+US and the link latencies changed. This pair measures a large upload
+saving. It cannot isolate how much of the timing change came from the
+download option. The slowest cold request still took 78–82 seconds.
+
 The [namespace tests](../tools/gpu_bench/results/friends-netns-cpu.jsonl)
 ran on a single Linux CPU machine on three isolated IP networks.
 All three clients received replies from a 1.47 GB LFM3-VL model

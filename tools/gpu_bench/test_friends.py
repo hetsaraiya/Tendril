@@ -24,6 +24,46 @@ class FriendsEvidence(unittest.TestCase):
             ["CLOUD_PROVIDER_AWS", "CLOUD_PROVIDER_GCP", "CLOUD_PROVIDER_OCI"],
         )
 
+    def test_granite_needs_the_group_under_configured_limits(self):
+        base = json.loads((RESULTS / "friends-granite-2026-12-29.json").read_text())
+        friends.validate(base)
+        self.assertTrue(friends.matches_control(base))
+        self.assertEqual(base["case"], "granite")
+        self.assertEqual(base["nodes"][0]["identity"]["requests"], 21)
+        self.assertFalse(base["prefetch"])
+        self.assertTrue(all(s["memory_free"] < base["layout"]["weights"] for s in base["layout"]["stages"]))
+        # The physical cards can fit this file. This is only a capped test.
+        self.assertTrue(all(n["identity"]["gpu"]["total"] << 20 > base["layout"]["weights"]
+                            for n in base["nodes"]))
+        for field, value in (("files", {}), ("context", 4096), ("weights", 1)):
+            invalid = copy.deepcopy(base)
+            invalid["layout"][field] = value
+            with self.subTest(field), self.assertRaises(RuntimeError):
+                friends.validate(invalid)
+        invalid = copy.deepcopy(base)
+        invalid["layout"]["stages"][0]["memory_free"] += 1
+        with self.assertRaisesRegex(RuntimeError, "configured budget"):
+            friends.validate(invalid)
+
+    def test_granite_direct_downloads_keep_all_21_accepted_answers(self):
+        before, after = (json.loads((RESULTS / f"friends-granite{suffix}-2026-12-29.json").read_text())
+                         for suffix in ("", "-prefetch"))
+        for result in (before, after):
+            friends.validate(result)
+            self.assertTrue(friends.matches_control(result))
+            self.assertEqual(result["nodes"][0]["identity"]["requests"], 21)
+        self.assertTrue(after["prefetch"])
+        for key in ("slots", "context", "files", "weights", "stages"):
+            self.assertEqual(before["layout"][key], after["layout"][key])
+        for a, b in zip(before["nodes"], after["nodes"], strict=True):
+            for key in ("node", "binary", "cloud"):
+                self.assertEqual(a["identity"][key], b["identity"][key])
+            self.assertEqual(a["identity"]["gpu"]["name"], b["identity"]["gpu"]["name"])
+            self.assertEqual([r["digest"] for r in a["answers"]], [r["digest"] for r in b["answers"]])
+        self.assertEqual(sum(n["identity"]["direct_tensors"] for n in after["nodes"][1:]), 84)
+        sent = [sum(link["sent_bytes"] for link in r["ready_links"]) for r in (before, after)]
+        self.assertLess(sent[1], sent[0] * 0.20)
+
     def test_seven_overlapping_image_rounds_match_the_reference(self):
         record = json.loads((RESULTS / "friends-series-2026-12-29.json").read_text())
         friends.validate(record)
@@ -60,10 +100,15 @@ class FriendsEvidence(unittest.TestCase):
         edits = {
             "same cloud": lambda d: d["nodes"][1]["identity"].update(cloud=d["nodes"][0]["identity"]["cloud"]),
             "same GPU": lambda d: d["nodes"][1]["identity"].update(gpu=d["nodes"][0]["identity"]["gpu"]),
+            "wrong placement": lambda d: d["nodes"][1]["identity"].update(cloud="CLOUD_PROVIDER_OTHER"),
+            "unexpected accelerator": lambda d: d["nodes"][0]["identity"]["gpu"].update(name="A100"),
             "CPU fallback": lambda d: d["nodes"][1]["identity"].update(rpc_device=[]),
             "no VRAM": lambda d: d["nodes"][2]["identity"].update(memory_used_mib=0),
             "idle connection": lambda d: d["nodes"][0]["identity"]["links"][0].update(received_bytes=0),
             "no shared buffers": lambda d: d["layout"].update(buffers=[]),
+            "partial GPU load": lambda d: d["layout"]["buffers"].__setitem__(0, "offloaded 29/31 layers"),
+            "wrong layer count": lambda d: d["layout"]["buffers"].__setitem__(0, "offloaded 30/30 layers"),
+            "repeated buffer": lambda d: d["layout"]["buffers"].extend(d["layout"]["buffers"][1:4]),
             "duplicate layer": lambda d: d["layout"]["stages"][1]["layers"].__setitem__(0, 0),
             "excessive reservation": lambda d: d["layout"]["stages"][1].update(memory_free=1),
             "no answer": lambda d: d["nodes"][2].update(answers=[]),
