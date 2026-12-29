@@ -117,8 +117,9 @@ def guest(q, index):
         inbox = str(index)
         try:
             _run, _, node, _, _ = prepare(root, stack, index)
-            url, auth, invite, vision, slots, series = q.get(timeout=15, partition=inbox)
-            node.start(url, auth, invite, slots=slots, vision=vision)
+            url, auth, invite, vision, slots, series, prefetch = q.get(timeout=15, partition=inbox)
+            source = _run.pinned_source(_run.VISION) if prefetch else None
+            node.start(url, auth, invite, slots=slots, vision=vision, prefetch=source)
             sync = q.get(timeout=340 if series else 148, partition=inbox)
             data = []
             while sync:
@@ -144,10 +145,10 @@ def a10_member(q):
 
 
 @app.function(gpu="T4", timeout=host_timeout, **limits)
-def coordinator(vision: bool, pair: bool, series: bool):
+def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool):
     start = time.monotonic()
     slots = 2 if pair else 3
-    result = {"participants": slots, "no_warmup": pair, "series": series}
+    result = {"participants": slots, "no_warmup": pair, "series": series, "prefetch": prefetch}
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
         root = Path(folder)
         pending = {}
@@ -175,7 +176,7 @@ def coordinator(vision: bool, pair: bool, series: bool):
             q = stack.enter_context(modal.Queue.ephemeral())
             members = (l4_member,) if pair else (l4_member, a10_member)
             for i, fn in enumerate(members, 1):
-                q.put((relay.url, auth, invite, vision, slots, series), partition=str(i))
+                q.put((relay.url, auth, invite, vision, slots, series, prefetch), partition=str(i))
                 pending[i] = fn.spawn(q)
             until = time.monotonic() + 68
             while not host.connected(slots):
@@ -191,6 +192,7 @@ def coordinator(vision: bool, pair: bool, series: bool):
             deadline = 290 if series else min(122 if vision else 105, 170 - elapsed)
             result["layout"] = host.load(weights, deadline, projector)
             result["ready_links"] = host.snapshot()["links"]
+            print("Sent bytes through readiness", sum(m["sent_bytes"] for m in result["ready_links"]), flush=True)
             print("One GGUF loaded on all participants", json.dumps(result["layout"]), flush=True)
             answers = []
             for turn in range(7 if series else (1 if pair else 2)):
@@ -246,10 +248,12 @@ def coordinator(vision: bool, pair: bool, series: bool):
 
 
 @app.local_entrypoint()
-def main(vision: bool = False, pair: bool = False, series: bool = False):
+def main(vision: bool = False, pair: bool = False, series: bool = False, prefetch: bool = False):
     if series != (profile == "series") or pair != (profile == "pair") or (not series and vision != (profile != "text")):
         raise ValueError("Match BENCH_FRIENDS to --vision, --vision --pair, or --series [--vision]")
-    result = coordinator.remote(vision, pair, series)
+    if prefetch and not (series and vision):
+        raise ValueError("Direct fetch comparison requires --series --vision --prefetch")
+    result = coordinator.remote(vision, pair, series, prefetch)
     print("FRIENDS_RESULT", json.dumps(result, sort_keys=True), flush=True)
     if not result["verified"]:
         raise RuntimeError("Cross-cloud evidence incomplete")

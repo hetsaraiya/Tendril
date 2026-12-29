@@ -105,6 +105,38 @@ To use images, select a smaller compatible vision model and its matching
 encoding. These are capacity estimates. No Apple hardware contributed
 to the measurements below.
 
+## Reduce the host's upload
+
+For a **public** Hugging Face GGUF, the members can each download large
+weight tensors from the repository. This is useful when the host's upload
+speed is the bottleneck. The host still needs a full copy on disk.
+Each member chooses the file locally. The host cannot supply a download
+URL through an invitation.
+
+First use `tendril plan --friends` to see how many bytes are eligible.
+Use the exact model file and commit from the host, including the same
+quantization. For example, a member joining the text-only Bolt group above
+can set the same `model` variable and then run the following.
+
+```bash
+model=unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf@34841e360524d421c564cc3ed247aa04a865473b
+tendril join --invite --name east --max-memory 16GiB --prefetch "$model"
+```
+
+The worker reads the headers of all shards, then requests byte ranges for
+whole tensors over 10 MiB in its assigned blocks. It uses the standard
+llama.cpp b13733 cache. A SHA-256 receipt verifies the local copy before
+reuse. The first download trusts HTTPS and the selected public revision.
+No Hugging Face token is sent. Smaller tensors, other cache misses and
+inference traffic still cross the group link. Each member needs internet
+access and disk space for the cached tensors. If the source does not
+support ranges, rejoin without `--prefetch` and reload on the host.
+
+The eligibility estimate for text-only Bolt is 24.82 GB of the 25.34 GB
+assigned to the two workers. Transfer overhead and actual cache hits
+determine the real saving. Direct downloads can take longer on fast local
+links and for models with few eligible tensors, so each member opts in.
+
 ## Network options
 
 1. **Default.** Both ends use iroh rendezvous to find a direct encrypted
@@ -179,6 +211,18 @@ members. Loading took 145.96 seconds. The slowest request in the first
 round took 125.02 seconds, with a 7.02 second median across the next
 six rounds. These are simple image tests with a small model. The
 reference used serial requests and does not give a concurrency baseline.
+
+In a [second seven-round run](../tools/gpu_bench/results/friends-prefetch-2026-12-29.json)
+using `--prefetch`, the two workers fetched seven large tensors directly.
+The L4 and A10 exchanged block ranges between these two runs. The ranges,
+budgets and total assigned bytes stayed the same.
+The host sent **507.0 MB** through readiness, down from **598.9 MB**
+(15.3% less). The same 21 answers matched. Load times were similar,
+146.16 s with direct downloads and 145.96 s without. The
+[local CPU comparison](../tools/gpu_bench/results/friends-prefetch-cpu.jsonl)
+also reduced host bytes but added 31 seconds to startup. These
+measurements count host traffic only. Every worker still has to download
+its weights from somewhere.
 
 The [namespace tests](../tools/gpu_bench/results/friends-netns-cpu.jsonl)
 ran on a single Linux CPU machine on three isolated IP networks.

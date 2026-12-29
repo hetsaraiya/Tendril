@@ -34,6 +34,28 @@ class FriendsEvidence(unittest.TestCase):
         for member in record["nodes"]:
             self.assertEqual({a["question"] for a in member["answers"]}, {0, 1, 2})
 
+    def test_direct_downloads_preserve_block_ranges_and_all_answers(self):
+        a, b = [json.loads((RESULTS / f"friends-{mode}-2026-12-29.json").read_text())
+                for mode in ("series", "prefetch")]
+        friends.validate(b)
+        self.assertTrue(b["prefetch"])
+        self.assertTrue(friends.matches_control(b))
+        for key in ("slots", "context", "model_sha256", "projector_sha256"):
+            self.assertEqual(a["layout"][key], b["layout"][key])
+        # The two equal-budget workers swapped ranges between these runs.
+        # Keep that placement difference explicit in the archived evidence.
+        for before, after in zip(a["layout"]["stages"], b["layout"]["stages"], strict=True):
+            for key in ("layers", "weight_bytes", "memory_free", "memory_needed", "backend"):
+                self.assertEqual(before[key], after[key])
+        self.assertEqual([s["machine"] for s in a["layout"]["stages"]], ["west", "east", "host"])
+        self.assertEqual([s["machine"] for s in b["layout"]["stages"]], ["east", "west", "host"])
+        for first, second in zip(a["nodes"], b["nodes"], strict=True):
+            self.assertEqual([r["answer"] for r in first["answers"]], [r["answer"] for r in second["answers"]])
+        sent = [sum(m["sent_bytes"] for m in r["ready_links"]) for r in (a, b)]
+        self.assertLess(sent[1], sent[0] * 0.85)
+        for member in b["nodes"][1:]:
+            self.assertGreater(member["identity"]["direct_tensors"], 0)
+
     def test_reject_missing_physical_evidence(self):
         edits = {
             "same cloud": lambda d: d["nodes"][1]["identity"].update(cloud=d["nodes"][0]["identity"]["cloud"]),
@@ -91,6 +113,7 @@ class FriendsEvidence(unittest.TestCase):
             self.assertEqual(p["stages"][-1]["machine"], "air")
             self.assertEqual(p["stages"][-1]["memory_free"], 8 << 30)
             self.assertEqual(p["remote_weight_bytes"], sum(s["weight_bytes"] for s in p["stages"][:-1]))
+            self.assertLessEqual(p["prefetch_eligible_bytes"], p["remote_weight_bytes"])
             cursor = 0
             for stage in p["stages"]:
                 a, b = stage["layers"]

@@ -150,11 +150,15 @@ pub async fn json(repo: &str, revision: &str, file: &str) -> Result<serde_json::
 
 /// The first `len` bytes of a remote file.
 pub async fn head_bytes(url: &str, len: u64) -> Result<Vec<u8>> {
+    head_with(&client()?, url, len).await
+}
+
+async fn head_with(client: &reqwest::Client, url: &str, len: u64) -> Result<Vec<u8>> {
     if len == 0 {
         return Ok(Vec::new());
     }
     let limit = usize::try_from(len).context("GGUF header range exceeds address space")?;
-    let mut resp = client()?
+    let mut resp = client
         .get(url)
         .header(reqwest::header::RANGE, format!("bytes=0-{}", len - 1))
         .send()
@@ -175,9 +179,17 @@ pub async fn head_bytes(url: &str, len: u64) -> Result<Vec<u8>> {
 
 /// Read a remote GGUF's header (growing the range until it parses).
 pub async fn gguf_header(url: &str) -> Result<tendril_core::model::gguf::GgufHeader> {
+    gguf_header_with(&client()?, url).await
+}
+
+/// Use the caller's credentials and redirect policy for all header ranges.
+pub async fn gguf_header_with(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<tendril_core::model::gguf::GgufHeader> {
     let mut want = 4u64 << 20;
     loop {
-        let bytes = head_bytes(url, want).await?;
+        let bytes = head_with(client, url, want).await?;
         let got = bytes.len() as u64;
         match tendril_core::model::gguf::read_header(&bytes[..], None) {
             Ok(h) => return Ok(h),

@@ -7,7 +7,10 @@ use tendril_core::{
     units::parse_tokens,
     Bytes,
 };
-use tendril_engines::{engines::llamacpp::LlamaCpp, Engine, ModelRequest};
+use tendril_engines::{
+    engines::llamacpp::{cacheable_bytes, LlamaCpp},
+    Engine, ModelRequest,
+};
 
 pub(super) fn preview(a: PlanArgs) -> Result<()> {
     let nodes = a.cluster.build()?.nodes;
@@ -57,6 +60,11 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         .filter(|s| s.node != 0)
         .map(|s| s.memory.weights)
         .sum();
+    let prefetch: Bytes = shares
+        .iter()
+        .filter(|s| s.node != 0)
+        .map(|s| Bytes(cacheable_bytes(&resolved, s.layers)).min(s.memory.weights))
+        .sum();
     if a.json {
         let stages: Vec<_> = shares
             .iter()
@@ -73,7 +81,8 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         let result = serde_json::json!({
             "model": resolved.id, "layers": spec.num_layers, "weight_bytes": spec.bytes.total(),
             "context": context, "concurrency": slots, "projector_bytes": projector,
-            "remote_weight_bytes": transfer, "fits": fits, "stages": stages, "hint": hint,
+            "remote_weight_bytes": transfer, "prefetch_eligible_bytes": prefetch,
+            "fits": fits, "stages": stages, "hint": hint,
         });
         println!("{}", serde_json::to_string_pretty(&result)?);
         return Ok(());
@@ -112,6 +121,9 @@ pub(super) fn preview(a: PlanArgs) -> Result<()> {
         println!("No fit. {hint}");
     } else {
         println!("Estimated fit. The first load sends about {transfer} of weights to friends.");
+        if prefetch > Bytes::ZERO {
+            println!("Up to {prefetch} may be fetched directly by members using --prefetch with the same pinned public GGUF.");
+        }
     }
     println!("The live group checks each machine's available memory before loading.");
     Ok(())

@@ -79,6 +79,7 @@ struct Running {
 
 struct Agent {
     opts: AgentOptions,
+    source: Option<crate::prefetch::Source>,
     psk: [u8; 32],
     ev: EventFn,
     targets: Targets,
@@ -118,7 +119,7 @@ pub async fn run(opts: AgentOptions, ev: EventFn) -> Result<()> {
 
 /// Bind encrypted tunnels to the requested private interface.
 pub async fn run_on(opts: AgentOptions, ev: EventFn, bind: IpAddr) -> Result<()> {
-    run_inner(opts, ev, Transport::Lan(bind)).await
+    run_inner(opts, ev, Transport::Lan(bind), None).await
 }
 
 pub async fn run_host(opts: AgentOptions, ev: EventFn, pool: Arc<Pool>) -> Result<()> {
@@ -126,15 +127,30 @@ pub async fn run_host(opts: AgentOptions, ev: EventFn, pool: Arc<Pool>) -> Resul
         opts.local && pool.participants().is_some(),
         "missing local group"
     );
-    run_inner(opts, ev, Transport::Host(pool)).await
+    run_inner(opts, ev, Transport::Host(pool), None).await
 }
 
 pub async fn run_member(opts: AgentOptions, ev: EventFn, member: friends::Member) -> Result<()> {
-    ensure!(!opts.local, "a member cannot claim the host's seat");
-    run_inner(opts, ev, Transport::Member(Arc::new(member))).await
+    run_member_with_source(opts, ev, member, None).await
 }
 
-async fn run_inner(opts: AgentOptions, ev: EventFn, transport: Transport) -> Result<()> {
+/// Only this machine's owner can select a public source for its tensors.
+pub async fn run_member_with_source(
+    opts: AgentOptions,
+    ev: EventFn,
+    member: friends::Member,
+    source: Option<crate::prefetch::Source>,
+) -> Result<()> {
+    ensure!(!opts.local, "a member cannot claim the host's seat");
+    run_inner(opts, ev, Transport::Member(Arc::new(member)), source).await
+}
+
+async fn run_inner(
+    opts: AgentOptions,
+    ev: EventFn,
+    transport: Transport,
+    source: Option<crate::prefetch::Source>,
+) -> Result<()> {
     let psk = token::psk(&opts.token);
     let targets = Targets::default();
     let mut tasks = tokio::task::JoinSet::new();
@@ -150,6 +166,7 @@ async fn run_inner(opts: AgentOptions, ev: EventFn, transport: Transport) -> Res
     };
     let agent = Arc::new(Agent {
         opts,
+        source,
         psk,
         ev,
         targets,
@@ -757,6 +774,32 @@ impl RoleCtx {
             })
             .await??;
             files.push(dest.display().to_string());
+        }
+        if let Some(source) = &self.agent.source {
+            let versions = self.agent.detections(false).await;
+            let version = versions
+                .first()
+                .and_then(|d| d.version.as_deref())
+                .unwrap_or_default();
+            ensure!(
+                version
+                    .split(|c: char| !c.is_ascii_digit())
+                    .any(|n| n == "13733"),
+                "--prefetch requires llama.cpp b13733. Use tendril setup"
+            );
+            let layers = serde_json::from_value(launch.extra["layers"].clone())?;
+            let cap = launch.extra["reserve_bytes"]
+                .as_u64()
+                .context("missing reservation")?;
+            let report = |done, total| {
+                self.say(RoleState::Preparing {
+                    what: "Caching assigned public weights".into(),
+                    done,
+                    total,
+                })
+            };
+            report(0, 0);
+            source.prime(&engine_cache, layers, cap, report).await?;
         }
         self.say(RoleState::Starting);
         let mut vars = Vars {

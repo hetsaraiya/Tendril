@@ -114,6 +114,9 @@ pub struct JoinArgs {
     /// The same private HTTPS relay URL the host selected.
     #[arg(long, requires = "invitation", value_name = "URL")]
     pub relay: Option<String>,
+    /// Fetch your assigned large weights directly from a pinned public HF file (org/repo/file.gguf@commit).
+    #[arg(long, requires = "invitation", value_name = "PUBLIC_GGUF")]
+    pub prefetch: Option<tendril_cluster::prefetch::Source>,
     /// Server address (host or host:port). Omit to find it on the local network.
     pub address: Option<String>,
     /// Local IP to bind the encrypted tunnel listener to.

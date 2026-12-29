@@ -40,6 +40,11 @@ VISION_CAPS = ("2150MiB", "1130MiB", "1130MiB")
 PAIR_CAPS = ("4096MiB", "900MiB")
 
 
+def pinned_source(spec):
+    part = min(f for f in spec["files"] if not f.startswith("mmproj"))
+    return f"{spec['repo']}/{part}@{spec['revision']}"
+
+
 def require(ok, problem):
     if not ok:
         raise RuntimeError(problem)
@@ -83,6 +88,8 @@ def validate(result, *, pair=False):
     for m in info[1:]:
         require(any("CUDA0:" in line and m["gpu"]["name"] in line for line in m["rpc_device"]),
                 "RPC accelerator missing")
+        if result.get("prefetch"):
+            require(m.get("direct_tensors", 0) > 0 and m.get("cached_bytes", 0) > 0, "no direct tensor download")
     names = {m["node"] for m in info}
     links = info[0]["links"]
     require(len(names) == size and len(links) == size - 1
@@ -234,7 +241,7 @@ class Node:
                 region_id=os.environ.get("MODAL_REGION_ID"),
             )
 
-    def start(self, url, auth, invite=None, slots=3, *, vision=False):
+    def start(self, url, auth, invite=None, slots=3, *, vision=False, prefetch=None):
         self.pair = slots == 2
         if self.pair and not self.index:
             # Bound the smoke test. First chat includes cold kernel setup.
@@ -242,6 +249,8 @@ class Node:
         if self.index:
             private_file(self.path, invite)
             args = ["join"]
+            if prefetch:
+                args.extend(["--prefetch", prefetch])
         else:
             self.env["TENDRIL_TOKEN"] = self.token
             args = ["serve", "--friends", str(slots), "--context", "512"]
@@ -417,6 +426,10 @@ class Node:
             else:
                 raise RuntimeError("guest can control the host")
         stats = dict(self.identity)
+        if self.index:
+            cache = self.root / "cache" / "engines"
+            stats["cached_bytes"] = sum(f.stat().st_size for f in cache.glob("*/rpc/*") if f.is_file())
+            stats["direct_tensors"] = len(list(cache.glob("*/prefetch/*")))
         if self.gpu:
             stats["memory_used_mib"] = w.gpus()[0]["used"]
             if self.index:
@@ -476,9 +489,14 @@ class Node:
             return [self.ask(i, port=port, vision=bool(projector)) for i in range(3)]
 
 
-def loopback(binary_dir, model, server, projector=None, *, pair=False):
+def loopback(binary_dir, model, server, projector=None, *, pair=False, prefetch=False):
     """Test the private-relay path locally, with no provider credentials or rental."""
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+        source = None
+        if prefetch:
+            require(projector and w.digest(model) == VISION["files"]["LFM3-VL-2B-Q4_K_M.gguf"]["sha256"],
+                    "use the pinned LFM3-VL files for --prefetch")
+            source = pinned_source(VISION)
         directory = Path(folder)
         port = w.free_port()
         url = f"http://127.0.0.1:{port}"
@@ -492,18 +510,27 @@ def loopback(binary_dir, model, server, projector=None, *, pair=False):
                 nodes.append(Node(stack, root, i, binary_dir / "tendril", server, False))
             invite = nodes[0].start(url, auth, slots=size, vision=bool(projector))
             for node in nodes[1:]:
-                node.start(url, auth, invite, slots=size, vision=bool(projector))
+                node.start(url, auth, invite, slots=size, vision=bool(projector), prefetch=source)
             wait_until(lambda: nodes[0].connected(size), 40, "group incomplete")
             layout = nodes[0].load(model, 160, projector)
+            sent = sum(m["sent_bytes"] for m in nodes[0].snapshot()["links"])
             with ThreadPoolExecutor(size) as threads:
                 answers = list(threads.map(lambda n: n.ask(n.index, vision=bool(projector)), nodes))
             require(all(a["correct"] for a in answers), "quality check failed")
             evidence = [node.snapshot() for node in nodes]
+            fetched = sum(m["direct_tensors"] for m in evidence[1:])
+            require(not prefetch or fetched > 0, "no tensors fetched directly")
             return {
                 "roles": len(layout["stages"]),
                 "buffers": len(layout["buffers"]),
                 "paths": [m["connection"] for m in evidence[0]["links"]],
                 "answers": [a["answer"] for a in answers],
+                "model_sha256": layout["model_sha256"],
+                "load_s": layout["load_s"],
+                "stages": [m["layers"] for m in layout["stages"]],
+                "host_sent_at_ready": sent,
+                "direct_tensors": fetched,
+                "rpc_cache_bytes": [m["cached_bytes"] for m in evidence[1:]],
             }
         except Exception:
             for log in [directory / "relay.log", *(node.log for node in nodes)]:
@@ -520,6 +547,7 @@ if __name__ == "__main__":
     parser.add_argument("--bin", type=Path, default=Path("target/debug"))
     parser.add_argument("--projector", type=Path)
     parser.add_argument("--pair", action="store_true")
+    parser.add_argument("--prefetch", action="store_true", help="fetch member weights directly from public HF")
     args = parser.parse_args()
     print(json.dumps(loopback(args.bin.resolve(), args.model.resolve(), Path(shutil.which("llama-server")),
-                              args.projector, pair=args.pair)))
+                              args.projector, pair=args.pair, prefetch=args.prefetch)))

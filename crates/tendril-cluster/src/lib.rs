@@ -15,6 +15,7 @@ pub mod friends;
 pub mod http;
 pub mod machine;
 pub mod pool;
+pub mod prefetch;
 pub mod proto;
 pub mod token;
 pub mod tunnel;

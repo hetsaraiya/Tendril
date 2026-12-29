@@ -201,7 +201,7 @@ pub(super) fn join(a: JoinArgs, max_memory: Option<Bytes>) -> Result<()> {
         println!("Only join a trusted host. It receives your prompts. Large weight tensors may stay cached here.");
         println!("Ctrl+C stops sharing this machine and interrupts the group model.");
         tokio::select! {
-            r = agent::run_member(opts, agent_printer(""), member) => r,
+            r = agent::run_member_with_source(opts, agent_printer(""), member, a.prefetch) => r,
             _ = tokio::signal::ctrl_c() => Ok(()),
         }
     })

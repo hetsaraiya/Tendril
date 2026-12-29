@@ -23,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true
 tempfile = "3"
+fnv = "1"
 tokio = { version = "1", features = ["full"] }
 snow = "0.10"
 postcard = { version = "1", features = ["use-std"] }

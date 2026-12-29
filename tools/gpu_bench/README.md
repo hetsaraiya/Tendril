@@ -88,6 +88,8 @@ The harness disables retries and limits each function to one container.
 modal run tools/gpu_bench/friends_app.py
 # LFM3-VL, one cold plus up to six warm rounds, then a one-T4 reference
 BENCH_FRIENDS=series modal run tools/gpu_bench/friends_app.py --series --vision
+# Repeat the profile with direct public range downloads on the two workers
+BENCH_FRIENDS=series modal run tools/gpu_bench/friends_app.py --series --vision --prefetch
 ```
 
 The earlier `BENCH_FRIENDS=vision` with `--vision` allowed all US regions.
@@ -98,6 +100,13 @@ Each participant in a completed trial must hold weights, increase GPU
 memory use and answer through its local chat endpoint. The test checks
 for overlapping requests, complete layer coverage, nonzero physical
 buffers and relay traffic. A reference is compared by exact answer bytes.
+
+To compare initial host traffic, sum `ready_links[].sent_bytes` in each
+record. These are bytes sent by the coordinator when the model is ready.
+They exclude the members' internet downloads from Hugging Face. Check
+that the model, layer intervals, context, chat slots and outputs match
+before interpreting a reduction. Account for independent placements,
+GPU cold-start times and network variation when comparing load times.
 
 ## Earlier private-cluster benchmarks
 

@@ -20,6 +20,21 @@ pub struct LlamaCpp;
 
 pub const ID: &str = "llama.cpp";
 
+/// b13733 uses the RPC file cache only for weight tensors over 10 MiB.
+/// Count only whole transformer-block tensors, never the projector or head.
+pub fn cacheable_block(t: &gguf::GgufTensor) -> Option<u64> {
+    if t.size <= 10 << 20 {
+        return None;
+    }
+    t.name.strip_prefix("blk.")?.split_once('.')?.0.parse().ok()
+}
+
+/// Estimate bytes an invited member can fetch directly from the model source.
+pub fn cacheable_bytes(model: &ResolvedModel, layers: (u64, u64)) -> u64 {
+    (layers.0..layers.1)
+        .filter_map(|i| model.params["rpc_cacheable"][i as usize].as_u64())
+        .sum()
+}
 const SERVER: &[&str] = &["llama-server"];
 const RPC: &[&str] = &["ggml-rpc-server", "rpc-server", "llama-rpc-server"];
 
@@ -257,6 +272,15 @@ impl Engine for LlamaCpp {
         spec.origin = origin;
         let mut files = files;
         let mut params = serde_json::json!({ "parts": files.len().max(1), "mmproj": null });
+        let mut cacheable = vec![0u64; spec.num_layers as usize];
+        for t in &header.tensors {
+            if let Some(size) = cacheable_block(t).and_then(|i| cacheable.get_mut(i as usize)) {
+                *size = size
+                    .checked_add(t.size)
+                    .context("invalid GGUF tensor sizes")?;
+            }
+        }
+        params["rpc_cacheable"] = cacheable.into();
         let mmproj = if req.text_only {
             params["text_only"] = true.into();
             None
