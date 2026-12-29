@@ -94,6 +94,13 @@ def summarize(record, *, upload_baseline=None):
         result["clouds"] = [m["identity"]["cloud"].removeprefix("CLOUD_PROVIDER_") for m in nodes]
     if "prepared" in nodes[1]["identity"]:
         result["prepared_before_join"] = nodes[1]["identity"]["prepared"]
+    if record.get("prefetch"):
+        peers = [m["identity"] for m in nodes[1:]]
+        # The disk cache can also contain tensors supplied by the host.
+        # Count direct downloads from their separate prefetch receipts.
+        result["wan_prefetch"] = record.get("wan_prefetch", False)
+        result["direct_tensors_per_member"] = [m["direct_tensors"] for m in peers]
+        result["member_cache_bytes"] = [m["cached_bytes"] for m in peers]
     if "wan_files" in record:
         result["wan_files"] = record["wan_files"]
     if "text_probe" in record:

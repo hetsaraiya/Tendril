@@ -85,7 +85,50 @@ class PlacementProfiles(unittest.TestCase):
             start.assert_not_called()
             script["main"](**options)
             self.assertEqual(start.call_count, 1)
-            self.assertEqual(start.call_args.kwargs, {"compare": True, "wan": False})
+            self.assertEqual(start.call_args.kwargs, {"compare": True, "wan": False, "wan_prefetch": False})
+
+    def test_bolt_cache_profile_cannot_accidentally_start_other_workloads(self):
+        script, limits = self.load("lightning-bolt-cache", BENCH_A10_REGION="us-west")
+        self.assertEqual((limits["T4"]["timeout"], limits["A10"]["timeout"]), (1800, 900))
+        self.assertEqual(script["capacity_limits"]("bolt74_iq3", True, wan_prefetch=True), (900, 1800))
+        self.assertTrue(all(v["max_containers"] == 1 and v["retries"] == 0 for v in limits.values()))
+        options = {"lightning": True, "case": "bolt74_iq3", "series": True, "prefetch": True,
+                   "wan": True, "wan_prefetch": True}
+        with patch.dict(os.environ, {"BENCH_BIN": "bin", "BENCH_WAN": "libs"}, clear=True), \
+                patch("friends_lightning.run_once", return_value={"verified": True}) as start, \
+                patch.object(sys, "path", sys.path.copy()), patch("builtins.print"):
+            for changes in ({"compare": True}, {"wan": False}, {"wan_prefetch": False}, {"prefetch": False},
+                            {"case": "qwen4", "vision": True}, {"series": False}, {"lightning": False}):
+                with self.subTest(changes), self.assertRaises(ValueError):
+                    script["main"](**{**options, **changes})
+            self.assertRaises(ValueError, self.load("lightning-bolt")[0]["main"], **options)
+            start.assert_not_called()
+            script["main"](**options)
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(start.call_args.kwargs, {"compare": False, "wan": True, "wan_prefetch": True})
+
+    def test_bolt_cache_reserves_time_for_chat_and_clean_shutdown_on_both_gpus(self):
+        script, _ = self.load("lightning-bolt-cache")
+        remaining = script["capacity_window"]
+        # The A10 starts only after the independent member joins.
+        self.assertEqual(remaining("bolt74_iq3", True, 701, 0, wan_prefetch=True), 740)
+        self.assertEqual(remaining("bolt74_iq3", True, 1460, 45, wan_prefetch=True), 130)
+        self.assertEqual(remaining("bolt74_iq3", True, 1590, 0, wan_prefetch=True), 0)
+        self.assertEqual(remaining("bolt74_iq3", True, 1200, 740, wan_prefetch=True), 0)
+        self.assertEqual(remaining("bolt74_iq3", True, 701, 0), 1760)
+        self.assertEqual(remaining("granite", False, 100, 0), 535)
+        with self.assertRaises(ValueError):
+            remaining("bolt74_iq3", False, 0, 0, wan_prefetch=True)
+
+    def test_lost_member_is_distinct_from_an_engine_failure(self):
+        stages = [{"key": i, "layers": [i, i + 1], "memory_needed": 2, "memory_free": 5} for i in range(3)]
+        plan = {"fits": True, "concurrency": 3, "layers": 3, "vision": False, "stages": stages, "pool_version": 9}
+        node = SimpleNamespace(capacity=None, gpu=False, port=1, token="", status=Mock())
+        for count, error in ((2, "participant disconnected"), (3, "model load failed")):
+            node.status.return_value = {"machines": [{}] * count, "deployments": [{"status": "failed"}]}
+            with self.subTest(count), patch.object(friends.w, "control", return_value=plan), \
+                    self.assertRaisesRegex(RuntimeError, error):
+                friends.Node.load(node, Path("absent.gguf"), 10)
 
     def test_reject_mismatched_paid_job_flags_before_requesting_a_worker(self):
         script, _ = self.load("lightning-qwen4")
@@ -264,7 +307,8 @@ class IndependentWorker(unittest.TestCase):
         with patch("friends_lightning.package", return_value="b" * 64), patch("builtins.print"), \
                 patch("friends_lightning.read_reply"):
             lightning.trial(api, mailbox, Path(), space, jobs, "gcp", "bolt74_iq3", wan=True)
-        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", mailbox, compare=False, wan=True)
+        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", mailbox,
+                                          compare=False, wan=True, wan_prefetch=False)
         args = jobs.run.call_args.kwargs
         self.assertIn("timeout -k 5s 1920s", args["command"])
         self.assertEqual((args["num_machines"], args["max_run_attempts"]), (1, 1))
@@ -272,6 +316,41 @@ class IndependentWorker(unittest.TestCase):
         job.stop.assert_not_called()
         self.assertRaises(RuntimeError, lightning.trial, api, mailbox, Path(), space, jobs, "gcp", "unknown")
         self.assertRaises(RuntimeError, lightning.trial, api, mailbox, Path(), space, jobs, "gcp", wan=True)
+
+    @patch("friends_lightning.package", return_value="a" * 64)
+    @patch("friends_lightning.read_reply")
+    @patch("builtins.print")
+    def test_smaller_weight_cache_requires_a_matching_host_and_early_download(self, _, read, package):
+        api, mailbox, space, jobs = Mock(), Mock(), Mock(), Mock()
+        mailbox.get.return_value = {"relay": "https://example.invalid", "auth": "x", "invite": "y"}
+        job = jobs.run.return_value
+        job.state, job.started_at = "completed", None
+        args = (api, mailbox, Path(), space, jobs, "gcp")
+        for case, flags in [("bolt74_iq3", {}), ("qwen4", {"wan": True}), ("", {})]:
+            with self.assertRaises(RuntimeError):
+                lightning.trial(*args, case, wan_prefetch=True, **flags)
+        package.assert_not_called()
+        lightning.trial(*args, "bolt74_iq3", wan=True, wan_prefetch=True)
+        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", mailbox,
+                                          compare=False, wan=True, wan_prefetch=True)
+        opts = jobs.run.call_args.kwargs
+        self.assertEqual(json.loads(opts["secrets"]["TENDRIL_ROUND"]),
+                         {**mailbox.get.return_value, "case": "bolt74_iq3", "wan_prefetch": True})
+        read.assert_called_once_with(job, "gcp", mailbox, capacity=True, compare=False, vision=False)
+
+    @patch("friends_guest.subprocess.run")
+    def test_early_cache_policy_matches_the_final_join(self, command):
+        node = SimpleNamespace(binary=Path("/bin/tendril"), index=1, env={}, identity={})
+        stats = {"tensor_bytes": 12652068864, "fetched_bytes": 12652068864, "reused_bytes": 0}
+        command.return_value.stdout = json.dumps(stats)
+        with patch("builtins.print"):
+            source = guest.prepare_member(node, "bolt74_iq3", wan_prefetch=True)
+        self.assertEqual(command.call_args.args[0],
+                         [node.binary, "prefetch", source, "--layers", "0-40",
+                          "--max-cache", "14221MiB", "--json", "--wan"])
+        command.return_value.stdout = json.dumps(dict(stats, tensor_bytes=12398837760, fetched_bytes=12398837760))
+        with self.assertRaisesRegex(RuntimeError, "pre-join WAN"):
+            guest.prepare_member(node, "bolt74_iq3", wan_prefetch=True)
 
     @patch("friends_guest.subprocess.run")
     def test_prepare_only_the_planned_blocks_before_join(self, command):

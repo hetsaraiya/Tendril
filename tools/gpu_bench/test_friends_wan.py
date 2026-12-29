@@ -152,7 +152,8 @@ class WanStudy(unittest.TestCase):
         package.assert_not_called()
         friends_lightning.trial(*args, "bolt74_iq3", compare=True)
         queue.put.assert_called_once_with(True, partition="start")
-        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", queue, compare=True, wan=False)
+        api.spawn.assert_called_once_with(False, False, True, True, "bolt74_iq3", queue,
+                                          compare=True, wan=False, wan_prefetch=False)
         config = json.loads(jobs.run.call_args.kwargs["secrets"]["TENDRIL_ROUND"])
         self.assertIn("timeout -k 5s 2700s", jobs.run.call_args.kwargs["command"])
         self.assertEqual(friends_lightning.job_seconds(False, True), 1920)

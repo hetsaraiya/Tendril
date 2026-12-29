@@ -50,6 +50,10 @@ CAPACITY = {
               "egress_mib": 3600, "remote_gb": 18},
 }
 
+# Counts and payloads for the pinned text-only 41/36/11 partition.
+# Read independently from the 763-entry GGUF directory at each threshold.
+BOLT_WAN_CACHE = ((172, 12652068864), (157, 12670509056))
+
 
 def case_files(case, vision):
     return {name: f["sha256"] for name, f in w.MANIFEST["models"][case]["files"].items()
@@ -146,6 +150,21 @@ def validate(result, *, pair=False):
     layout = result["layout"]
     vision = bool(layout.get("vision"))
     scenario = result.get("case")
+    if result.get("wan_prefetch") or any(m.get("wan_prefetch") for m in info):
+        # Pinned 41/36/11 Bolt split. Verify actual counts and disk
+        # payloads so an ignored command-line option cannot pass.
+        require(scenario == "bolt74_iq3" and result.get("wan_files") and result.get("prefetch")
+                and result.get("wan_prefetch") is True and not info[0].get("wan_prefetch")
+                and all(m.get("wan_prefetch") is True for m in info[1:])
+                and [s["machine"] for s in layout["stages"]] == [m["node"] for m in info[1:] + info[:1]]
+                and [s["layers"] for s in layout["stages"]] == [[0, 41], [41, 77], [77, 88]]
+                and tuple((m.get("direct_tensors"), m.get("cached_bytes")) for m in info[1:]) == BOLT_WAN_CACHE
+                and info[1].get("prepared", {}).get("fetched_bytes") == BOLT_WAN_CACHE[0][1],
+                "inconsistent WAN weight cache")
+    elif (scenario == "bolt74_iq3" and result.get("prefetch")
+          and [s["layers"] for s in layout["stages"]] == [[0, 41], [41, 77], [77, 88]]):
+        require(sorted(m["direct_tensors"] for m in info[1:]) == [106, 118],
+                "unexpected Bolt download receipts for the 10 MiB threshold")
     require(not pair or vision, "pair is an image test")
     if "wan_files" in result:
         files = result["wan_files"]
@@ -337,6 +356,7 @@ class Node:
                 args.extend(["--prefetch", prefetch])
                 if wan_prefetch:
                     args.append("--wan")
+                    self.identity["wan_prefetch"] = True
         else:
             self.env["TENDRIL_TOKEN"] = self.token
             context = self.capacity["ctx"] if self.capacity else 512
@@ -442,7 +462,9 @@ class Node:
                 print("Loading", round(time.monotonic() - start), "seconds, sent", sent,
                       [(r["id"], r["state"], r["done"], r["total"]) for r in d["roles"]], flush=True)
                 next_report = time.monotonic() + 30
-            require(d["status"] != "failed", "model load failed")
+            if d["status"] == "failed":
+                require(len(state["machines"]) == len(stages), "participant disconnected during model load")
+                raise RuntimeError("model load failed")
             if d["status"] == "ready":
                 require(all(r["state"] == "ready" for r in d["roles"]), "a role failed")
                 return True

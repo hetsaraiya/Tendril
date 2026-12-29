@@ -323,6 +323,60 @@ three-person rounds within its time limits. Check the reported
 `overlapping_rounds` before quoting the number of replies. The Qwen4
 trial records a separate text probe before the first image round.
 
+### Measure host upload with smaller cached tensors on Bolt 74B
+
+Use the current WAN libraries built from the pinned b13733 source.
+The host checks weights over 1 MiB. The L4 prepares blocks 0–40 before
+joining, then both workers use `join --prefetch --wan`. The workload
+keeps three 2,048-token slots, a 41/36/11 split and the public
+UD-IQ3_XXS file. The workers download more data directly so the host
+has less to send.
+
+Check the assignments without renting GPUs. From an empty cache the two
+`--wan` estimates are 12,652,068,864 and 12,670,509,056 bytes. Omitting
+`--wan` gives 12,398,837,760 and 12,421,734,400 bytes. These commands
+read the pinned header and verify any weights already in the cache.
+
+```bash
+model=unsloth/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-GGUF/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-UD-IQ3_XXS.gguf@34841e360524d421c564cc3ed247aa04a865473b
+for blocks in 0-40 41-76; do
+    "$BENCH_BIN/tendril" prefetch "$model" --layers "$blocks" --estimate --json
+    "$BENCH_BIN/tendril" prefetch "$model" --layers "$blocks" --estimate --json --wan
+done
+```
+
+The next command starts a **paid run**. Keep the log private. Compare
+the traffic with the [previous 10 MiB run](results/friends-bolt74-lightning-2026-12-29.json)
+only after a successful chat round.
+
+```bash
+export BENCH_WAN="$work/compare/wan"
+BENCH_A10_REGION=us-west BENCH_FRIENDS=lightning-bolt-cache \
+    modal run tools/gpu_bench/friends_app.py --lightning --series --case bolt74_iq3 \
+    --prefetch --wan --wan-prefetch > "$work/bolt-cache.log"
+python3 tools/gpu_bench/friends_evidence.py "$work/bolt-cache.log" \
+    --upload-baseline tools/gpu_bench/results/friends-bolt74-lightning-2026-12-29.json
+```
+
+The Modal limits are 1,800 seconds for the T4 and 900 seconds for
+the A10. The L4 command has a 1,920-second limit plus provider startup.
+The runner reserves 160 seconds on the A10 and 210 seconds on the T4
+to answer and shut down. It checks the L4's downloaded byte count before
+letting it join and trigger the A10 allocation.
+Check `direct_tensors_per_member` for the number of download receipts,
+`member_cache_bytes` for stored weights and `host_bytes_until_ready`
+for traffic sent to both peers. The pinned split requires 172 and 157
+direct receipts. Disk totals alone cannot prove how data reached a member.
+
+Four attempts on December 29 did not yield a completed chat round with
+this cache policy. One placement supplied an AWS A10G and was rejected.
+The other three logged preemptions during joining or loading. On the last
+attempt the L4 prepared 12,652,068,864 bytes in 40.78 seconds and both
+workers reached readiness. The host failed while loading. No end-to-end
+upload saving or inference time can be inferred from those attempts.
+The [paired latency study](results/friends-bolt74-wan-2026-12-29.json)
+uses the earlier 10 MiB threshold for both clients.
+
 ### Compare two RPC clients on the same three GPUs
 
 Use the [pinned b13733 build](../llama_rpc/README.md#build-and-check)

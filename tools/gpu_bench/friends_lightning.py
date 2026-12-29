@@ -151,10 +151,12 @@ def read_reply(job, cloud_id, mailbox, *, capacity=False, compare=False, vision=
     raise TimeoutError("independent worker timed out")
 
 
-def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, compare=False, wan=False):
+def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *,
+          compare=False, wan=False, wan_prefetch=False):
     require(case in ("", "bolt74_iq3", "qwen4") and not (compare and (case == "qwen4" or wan)),
             "unsupported independent test")
     require(not wan or case, "WAN client requires a capacity model")
+    require(not wan_prefetch or (wan and case == "bolt74_iq3"), "WAN prefetch requires a Bolt WAN host")
     capacity = bool(case)
     vision = case == "qwen4"
     name = "tendril-" + secrets.token_hex(12)
@@ -167,7 +169,8 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
         # A preempted host cannot inherit the original group's connections.
         # Let exactly one allocation start model preparation.
         mailbox.put(True, partition="start")
-        call = coordinator.spawn(vision, False, capacity, capacity, case, mailbox, compare=compare, wan=wan)
+        call = coordinator.spawn(vision, False, capacity, capacity, case, mailbox,
+                                 compare=compare, wan=wan, wan_prefetch=wan_prefetch)
         job = None
         try:
             config = mailbox.get(timeout=720, partition="session")
@@ -177,6 +180,8 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
                     "expected a private relay invitation")
             if capacity:
                 config = {**config, "case": case}
+            if wan_prefetch:
+                config = {**config, "wan_prefetch": True}
             if compare:
                 config = {**config, "compare": True}
             job = jobs.run(name=name, teamspace=space, cloud_account=cloud_id,
@@ -205,14 +210,15 @@ def trial(coordinator, mailbox, binary_dir, space, jobs, cloud_id, case="", *, c
         return result
 
 
-def run_once(coordinator, mailbox, binary_dir, case="", *, compare=False, wan=False):
+def run_once(coordinator, mailbox, binary_dir, case="", *, compare=False, wan=False, wan_prefetch=False):
     from lightning_sdk import CloudAccount, Job, Teamspace
     # Keep the operator's API keys, job logs, and session access out of
     # exception messages and traceback locals from the provider clients.
     try:
         space = select_space(Teamspace.list())
         account = gcp_account(CloudAccount.list(teamspace=space))
-        return trial(coordinator, mailbox, binary_dir, space, Job, account, case, compare=compare, wan=wan)
+        return trial(coordinator, mailbox, binary_dir, space, Job, account, case,
+                     compare=compare, wan=wan, wan_prefetch=wan_prefetch)
     except Exception as exc:  # noqa: BLE001 - third-party exceptions may include access credentials
         problem = type(exc).__name__
     raise RuntimeError(f"Lightning trial incomplete ({problem}). Check teamspace access and job status.")

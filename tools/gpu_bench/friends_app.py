@@ -20,7 +20,8 @@ import modal
 app = modal.App("tendril-friends-cross-cloud")
 profile = os.environ.get("BENCH_FRIENDS", "text")
 capacity_cases = {"granite", "qwen4", "bolt74_iq3"}
-independent_profiles = {"lightning", "lightning-bolt", "lightning-wan", "lightning-qwen4", "lightning-bolt-study"}
+independent_profiles = {"lightning", "lightning-bolt", "lightning-wan", "lightning-qwen4",
+                        "lightning-bolt-study", "lightning-bolt-cache"}
 if profile not in {"text", "vision", "pair", "series"} | independent_profiles | capacity_cases:
     raise ValueError("unknown BENCH_FRIENDS profile")
 image = modal.Image.from_registry("ubuntu:24.04", add_python="3.12").apt_install(
@@ -33,7 +34,7 @@ if modal.is_local():
         image = image.add_local_file(source / name, str(ROOT / name))
     for name in ("tendril", "tendril-relay"):
         image = image.add_local_file(Path(os.environ["BENCH_BIN"]) / name, str(ROOT / name))
-    if profile in {"lightning-wan", "lightning-bolt-study"} or (
+    if profile in {"lightning-wan", "lightning-bolt-study", "lightning-bolt-cache"} or (
             profile in {"lightning-bolt", "lightning-qwen4"} and os.getenv("BENCH_WAN")):
         image = image.add_local_file(source / "friends_wan.py", str(ROOT / "friends_wan.py"))
         for name in ("libggml-rpc.so", "libllama.so.1"):
@@ -62,13 +63,24 @@ if profile == "lightning-wan":
     member_timeout, host_timeout = 1730, 3150
 
 
-def capacity_limits(case, independent):
+def capacity_limits(case, independent, *, wan_prefetch=False):
     # The remote module may be imported without the operator's BENCH_FRIENDS.
     # Derive the per-round deadline from the call, using the same limits as
     # the decorators, even when that environment variable is absent.
+    if wan_prefetch:
+        if case != "bolt74_iq3" or not independent:
+            raise ValueError("The smaller weight study requires an independent Bolt deployment")
+        return 900, 1800
     if case == "granite":
         return 660, 840
     return 1920, 3390 if independent else 2340
+
+
+def capacity_window(case, independent, host_elapsed, member_elapsed, *, wan_prefetch=False):
+    """Time left to load or begin a round, reserving time to answer and shut down."""
+    member, host = capacity_limits(case, independent, wan_prefetch=wan_prefetch)
+    return min(member - member_elapsed - (125 if case == "granite" else 160),
+               host - host_elapsed - (160 if case == "granite" else 210))
 
 
 if profile in capacity_cases or profile in {"lightning-bolt", "lightning-qwen4"}:
@@ -81,6 +93,9 @@ if profile == "lightning-bolt-study":
     # time than one seven-round series, with the same number of GPUs.
     limits.update(cpu=(1, 4), memory=(2048, 12288))
     member_timeout, host_timeout = 2520, 3540
+if profile == "lightning-bolt-cache":
+    limits.update(cpu=(1, 4), memory=(2048, 12288))
+    member_timeout, host_timeout = capacity_limits("bolt74_iq3", True, wan_prefetch=True)
 host_limits = dict(limits)
 a10_limits = dict(limits)
 # This narrows only the third placement. The cloud and GPU checks still
@@ -177,11 +192,12 @@ def guest(q, index):
             config = q.get(block=False, partition="start-" + inbox)
             if config is None:
                 raise RuntimeError("worker allocation already consumed")
-            url, auth, invite, vision, slots, series, prefetch, scenario, compare = config
+            url, auth, invite, vision, slots, series, prefetch, scenario, compare, wan_prefetch = config
             run, w, node, _, _ = prepare(root, stack, index)
             spec = w.MANIFEST["models"][scenario] if scenario else run.VISION
             source = run.pinned_source(spec) if prefetch else None
-            node.start(url, auth, invite, slots=slots, vision=vision, prefetch=source, case=scenario)
+            node.start(url, auth, invite, slots=slots, vision=vision, prefetch=source, case=scenario,
+                       wan_prefetch=wan_prefetch)
             if compare:
                 for trial in range(4):
                     sync, deployment = q.get(timeout=1000 if scenario else 640, partition=inbox)
@@ -221,10 +237,12 @@ def a10_member(q):
 
 @app.function(gpu="T4", timeout=host_timeout, **host_limits)
 def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario: str, external=None,
-                *, compare=False, wan=False):
+                *, compare=False, wan=False, wan_prefetch=False):
     start = time.monotonic()
     slots = 2 if pair else 3
     result = {"participants": slots, "no_warmup": pair, "series": series, "prefetch": prefetch, "case": scenario}
+    if wan_prefetch:
+        result["wan_prefetch"] = True
     if external is not None:
         result["provisioners"] = ["Modal", "Lightning AI", "Modal"]
     with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
@@ -268,14 +286,22 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
                 # The L4 can prepare its own pinned range before joining.
                 # Only the traffic after this step requires the A10.
                 until = time.monotonic() + (2120 if scenario else (1200 if compare else 365))
+                if wan_prefetch:
+                    # Reserve the final round and cleanup even if provisioning
+                    # is slow. The provider's hard stop cannot notify the L4.
+                    _, host_limit = capacity_limits(scenario, True, wan_prefetch=True)
+                    until = start + host_limit - 210
                 while not host.connected(2):
                     run.require(time.monotonic() < until, "independent member did not join")
                     time.sleep(0.5)
             spawned = time.monotonic()
+            if wan_prefetch:
+                run.require(capacity_window(scenario, True, spawned - start, 0, wan_prefetch=True) > 0,
+                            "no time left for another GPU")
             for i, fn in enumerate(members, 1):
                 if i == 1 and external is not None:
                     continue
-                q.put((relay.url, auth, invite, vision, slots, series, prefetch, scenario, compare),
+                q.put((relay.url, auth, invite, vision, slots, series, prefetch, scenario, compare, wan_prefetch),
                       partition=f"start-{i}")
                 pending[i] = fn.spawn(q)
             until = time.monotonic() + (120 if scenario else 68)
@@ -317,6 +343,10 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
             deadline = 290 if series else min(122 if vision else 105, 170 - elapsed)
             if scenario:
                 deadline = 420 if scenario == "granite" else 1420
+                if wan_prefetch:
+                    now = time.monotonic()
+                    deadline = capacity_window(scenario, True, now - start, now - spawned, wan_prefetch=True)
+                    run.require(deadline > 0, "no time left to load the shared model")
             elif external is not None:
                 deadline = 150
             if wan:
@@ -337,9 +367,9 @@ def coordinator(vision: bool, pair: bool, series: bool, prefetch: bool, scenario
             answers = []
             for turn in range(7 if series else (1 if pair or external is not None else 2)):
                 if scenario:
-                    _, host_limit = capacity_limits(scenario, external is not None)
-                    if turn and (time.monotonic() - spawned > (535 if scenario == "granite" else 1760)
-                                 or time.monotonic() - start > host_limit - (160 if scenario == "granite" else 210)):
+                    now = time.monotonic()
+                    if turn and capacity_window(scenario, external is not None, now - start, now - spawned,
+                                                wan_prefetch=wan_prefetch) <= 0:
                         break
                 elif turn and time.monotonic() - start > (425 if series else (153 if vision else 145)):
                     break
@@ -426,11 +456,13 @@ def emit_evidence(result, *, trial=None):
 
 @app.local_entrypoint()
 def main(vision: bool = False, pair: bool = False, series: bool = False, prefetch: bool = False, case: str = "",
-         lightning: bool = False, compare: bool = False, wan: bool = False):
+         lightning: bool = False, compare: bool = False, wan: bool = False, wan_prefetch: bool = False):
+    if wan_prefetch != (profile == "lightning-bolt-cache") or (wan_prefetch and not wan):
+        raise ValueError("Use --wan-prefetch and --wan together with lightning-bolt-cache")
     if lightning or compare or wan or profile in independent_profiles:
         smoke = profile == "lightning" and not (series or prefetch or case)
         capacity = series and prefetch and (profile, case) in {
-            ("lightning-bolt", "bolt74_iq3"), ("lightning-qwen4", "qwen4")}
+            ("lightning-bolt", "bolt74_iq3"), ("lightning-qwen4", "qwen4"), ("lightning-bolt-cache", "bolt74_iq3")}
         study = (profile == "lightning-wan" and not (series or prefetch or case)) or (
             profile == "lightning-bolt-study" and series and prefetch and case == "bolt74_iq3")
         if wan and compare:
@@ -443,7 +475,8 @@ def main(vision: bool = False, pair: bool = False, series: bool = False, prefetc
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from friends_lightning import run_once
         with modal.Queue.ephemeral() as external:
-            result = run_once(coordinator, external, Path(os.environ["BENCH_BIN"]), case, compare=compare, wan=wan)
+            result = run_once(coordinator, external, Path(os.environ["BENCH_BIN"]), case,
+                              compare=compare, wan=wan, wan_prefetch=wan_prefetch)
     elif profile in capacity_cases or case:
         if case != profile or case not in capacity_cases or not series or pair or vision != (case == "qwen4"):
             raise ValueError("Set BENCH_FRIENDS to the --case, pass --series and enable --vision only for qwen4")

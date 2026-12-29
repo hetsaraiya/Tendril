@@ -16,14 +16,15 @@ import worker
 EARLY = {"bolt74_iq3": (0, 41), "qwen4": (0, 16)}
 
 
-def prepare_member(node, case):
+def prepare_member(node, case, *, wan_prefetch=False):
     """Do the slow public download before the group allocates its final GPU."""
     source = run.pinned_source(worker.MANIFEST["models"][case])
     lo, hi = EARLY[case]
     budget = run.CAPACITY[case]["caps"][node.index]
     start = time.monotonic()
     proc = subprocess.run(
-        [node.binary, "prefetch", source, "--layers", f"{lo}-{hi - 1}", "--max-cache", budget, "--json"],
+        [node.binary, "prefetch", source, "--layers", f"{lo}-{hi - 1}", "--max-cache", budget, "--json",
+         *(["--wan"] if wan_prefetch else [])],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, env=node.env, timeout=1300, check=True,
     )
     stats = json.loads(proc.stdout)
@@ -31,6 +32,11 @@ def prepare_member(node, case):
                 all(type(n) is int and n >= 0 for n in stats.values()) and
                 stats["tensor_bytes"] == stats["fetched_bytes"] > 0 and stats["reused_bytes"] == 0,
                 "expected an isolated empty cache")
+    # Fail before joining and triggering a third rental if the member
+    # accidentally used the stock 10 MiB threshold.
+    if wan_prefetch:
+        run.require(case == "bolt74_iq3" and stats["tensor_bytes"] == run.BOLT_WAN_CACHE[0][1],
+                    "unexpected pre-join WAN weight cache")
     stats.update(layers=[lo, hi], seconds=round(time.monotonic() - start, 3))
     node.identity["prepared"] = stats
     print("FRIENDS_PREPARED", stats["tensor_bytes"], stats["seconds"], flush=True)
@@ -100,8 +106,11 @@ def main():
         node.identity.update(provisioner="Lightning AI", cloud=hardware_vendor())
         case = config.get("case", "")
         run.require(case in ("", "bolt74_iq3", "qwen4"), "unexpected model")
-        source = prepare_member(node, case) if case else None
-        node.start(config["relay"], config["auth"], config["invite"], case=case, prefetch=source)
+        wan_prefetch = config.get("wan_prefetch", False)
+        run.require(not wan_prefetch or case == "bolt74_iq3", "unexpected cache policy")
+        source = prepare_member(node, case, wan_prefetch=wan_prefetch) if case else None
+        node.start(config["relay"], config["auth"], config["invite"], case=case, prefetch=source,
+                   wan_prefetch=wan_prefetch)
         compare = config.get("compare", False)
         previous = ""
         for turn in range(4 if compare else (7 if case else 1)):

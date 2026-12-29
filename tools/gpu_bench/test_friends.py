@@ -142,7 +142,8 @@ class FriendsEvidence(unittest.TestCase):
         self.assertEqual(result["answers"], 21)
         self.assertNotIn("matches_control", result)
         self.assertEqual(result["host_bytes_until_ready"], 550667559)
-        self.assertEqual([m["identity"]["direct_tensors"] for m in record["nodes"][1:]], [118, 106])
+        self.assertFalse(result["wan_prefetch"])
+        self.assertEqual(result["direct_tensors_per_member"], [118, 106])
         larger = copy.deepcopy(record)
         larger["nodes"][1]["identity"]["gpu"]["total"] = 64 * 1024
         with self.assertRaisesRegex(RuntimeError, "physical card"):
@@ -169,6 +170,14 @@ class FriendsEvidence(unittest.TestCase):
         self.assertTrue(report["buffers_exceed_every_card"])
         self.assertEqual(report["host_bytes_until_ready"], 555878931)
         self.assertEqual(report["prepared_before_join"]["tensor_bytes"], 12398837760)
+        self.assertFalse(report["wan_prefetch"])
+        self.assertEqual(report["member_cache_bytes"], [12398837760, 12421734400])
+        self.assertEqual(report["direct_tensors_per_member"], [118, 106])
+        for item in (record, record["nodes"][1]["identity"]):
+            item["wan_prefetch"] = True
+            with self.assertRaisesRegex(RuntimeError, "WAN weight cache"):
+                summarize(record)
+            del item["wan_prefetch"]
         # A run may stop after the first round. Do not count the six missing
         # rounds or include the initial GPU work in warm measurements.
         self.assertEqual((report["overlapping_rounds"], report["answers"]), (1, 3))
@@ -183,6 +192,36 @@ class FriendsEvidence(unittest.TestCase):
                 summarize(bad)
         del record["wan_files"]["libllama.so.1"]
         with self.assertRaisesRegex(RuntimeError, "WAN libraries"):
+            summarize(record)
+
+    def test_wan_cache_receipts_must_agree_with_the_plan_and_activation_flags(self):
+        # In-memory fixture only. No WAN cache timing or traffic is inferred.
+        record = read_record((RESULTS / "friends-bolt74-lightning-2026-12-29.json").read_text())
+        rows = (RESULTS / "friends-plans-wan.jsonl").read_text().splitlines()
+        plan = next(r["plan"] for r in map(json.loads, rows) if r["case"] == "bolt74_iq3" and r["text_only"])
+        expected = [s["prefetch_eligible_bytes"] for s in plan["stages"][:2]]
+        record["wan_prefetch"] = True
+        for m, count, size in zip(record["nodes"][1:], (172, 157), expected, strict=True):
+            m["identity"].update(wan_prefetch=True, direct_tensors=count, cached_bytes=size)
+        record["nodes"][1]["identity"]["prepared"].update(tensor_bytes=expected[0], fetched_bytes=expected[0])
+        report = summarize(record)
+        self.assertTrue(report["wan_prefetch"])
+        self.assertEqual(report["direct_tensors_per_member"], [172, 157])
+        self.assertEqual(report["member_cache_bytes"], expected)
+        for key, value in (("wan_prefetch", False), ("direct_tensors", 106), ("cached_bytes", 12421734400)):
+            changed = copy.deepcopy(record)
+            changed["nodes"][2]["identity"][key] = value
+            with self.subTest(key), self.assertRaisesRegex(RuntimeError, "WAN weight cache"):
+                summarize(changed)
+        swapped = copy.deepcopy(record)
+        left, right, _ = swapped["layout"]["stages"]
+        left["machine"], right["machine"] = right["machine"], left["machine"]
+        with self.assertRaisesRegex(RuntimeError, "WAN weight cache"):
+            summarize(swapped)
+        del record["wan_prefetch"]
+        for m in record["nodes"][1:]:
+            del m["identity"]["wan_prefetch"]
+        with self.assertRaisesRegex(RuntimeError, "download receipts"):
             summarize(record)
 
     def test_seven_overlapping_image_rounds_match_the_reference(self):
