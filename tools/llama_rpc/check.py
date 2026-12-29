@@ -1,4 +1,4 @@
-"""Test both client plugins with an unmodified b13733 loopback CPU server."""
+"""Test all client plugins with an unmodified b13733 loopback CPU server."""
 
 import argparse
 import hashlib
@@ -13,10 +13,11 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+PLUGIN = "libggml-rpc.so"
 RELEASE = json.loads((HERE.parent / "gpu_bench/models.json").read_text())["llama"]
 
 
-def check(archive, build, prepare=None):
+def check(archive, build, prepare=None, chosen="batched"):
     meta = RELEASE["files"]["llama-b13733-bin-ubuntu-x64.tar.gz"]
     if (
         archive.stat().st_size != meta["bytes"]
@@ -44,29 +45,16 @@ def check(archive, build, prepare=None):
                     time.sleep(0.05)
             else:
                 raise TimeoutError("RPC server startup")
-            for variant in ("stock", "batched"):
-                exe = Path(folder) / variant
-                plugin = build.resolve() / variant / "libggml-rpc.so"
-                subprocess.run(
-                    [
-                        "c++",
-                        "-std=c++17",
-                        "-O2",
-                        "-I",
-                        build / "src/ggml/include",
-                        HERE / "check_reads.cpp",
-                        plugin,
-                        "-L",
-                        engine,
-                        "-lggml",
-                        "-lggml-base",
-                        "-o",
-                        exe,
-                    ],
-                    check=True,
-                )
+            for variant in ("stock", "batched", "wan"):
                 print(variant, flush=True)
-                subprocess.run([exe, f"127.0.0.1:{port}"], cwd=folder, env=env, check=True, timeout=45)
+                for name in ["check_reads"] + ["check_graph"] * (variant == "wan"):
+                    # The CPU backends load from the directory of the executable.
+                    exe = engine / f"{name}-{variant}"
+                    plugin = build.resolve() / variant / PLUGIN
+                    compiler = ["c++", "-std=c++17", "-O2", "-I", build / "src/ggml/include"]
+                    libraries = [plugin, "-L", engine, "-lggml", "-lggml-base"]
+                    subprocess.run([*compiler, HERE / f"{name}.cpp", *libraries, "-o", exe], check=True)
+                    subprocess.run([exe, f"127.0.0.1:{port}"], cwd=folder, env=env, check=True, timeout=45)
         finally:
             if server.poll() is None:
                 server.terminate()
@@ -78,8 +66,10 @@ def check(archive, build, prepare=None):
         if prepare:
             # copytree refuses an existing destination, including an installed
             # engine. The plugin and bundled base library must stay together.
-            shutil.copytree(engine, prepare, symlinks=True)
-            shutil.copyfile(build / "batched/libggml-rpc.so", prepare / "libggml-rpc.so")
+            shutil.copytree(engine, prepare, symlinks=True, ignore=shutil.ignore_patterns("check_*"))
+            for library in (build / chosen).iterdir():
+                # Follows the libllama.so.1 link and replaces the release library behind it.
+                shutil.copyfile(library, prepare / library.name)
             print("Prepared an isolated llama-server in", prepare)
 
 
@@ -88,5 +78,6 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("build", type=Path)
     parser.add_argument("--prepare", type=Path, help="put a tested client in a new directory")
+    parser.add_argument("--variant", choices=("batched", "wan"), default="batched", help="client to prepare")
     args = parser.parse_args()
-    check(args.archive, args.build, args.prepare)
+    check(args.archive, args.build, args.prepare, args.variant)

@@ -84,8 +84,18 @@ int main(int argc, char ** argv) {
         large.push_back({0, i * 65536, 65536, i * 65536});
     }
     check(large);
+    // More requests and more response bytes than the sockets can hold. A client
+    // that sends without reading, or mixes up the order, fails here.
+    std::vector<Slice> many;
+    size_t output = 0;
+    for (size_t i = 0; i < 400; ++i) {
+        const size_t size = 1 + (i * 7919) % 65536;
+        many.push_back({i % 2, (i * 104729) % (len - size), size, output});
+        output += size;
+    }
+    check(many);
     ggml_backend_buffer_free(buffer);
     ggml_backend_free(remote);
     ggml_free(ctx);
-    std::puts("5 RPC read cases passed");
+    std::puts("6 RPC read cases passed");
 }

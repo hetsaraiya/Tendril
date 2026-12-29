@@ -1,0 +1,334 @@
+diff --git a/ggml/src/ggml-rpc/ggml-rpc.cpp b/ggml/src/ggml-rpc/ggml-rpc.cpp
+--- a/ggml/src/ggml-rpc/ggml-rpc.cpp
++++ b/ggml/src/ggml-rpc/ggml-rpc.cpp
+@@ -669,4 +669,15 @@
+     void send_async(enum rpc_cmd cmd, std::shared_ptr<const void> input, size_t input_size, void * output = nullptr, size_t output_size = 0);
+
++    // one request with a fixed-size response
++    struct query {
++        rpc_cmd                     cmd;
++        std::shared_ptr<const void> input;
++        size_t                      input_size;
++        void                      * output;
++        size_t                      output_size;
++    };
++    // waits for all responses, but not for one response before sending the next request
++    void send_n(const std::vector<query> & queries);
++
+     // sends the request of `cmd` and waits for the response, if the command has one
+     template <rpc_cmd cmd>
+@@ -725,4 +736,5 @@
+         const void                  * payload      = nullptr;
+         size_t                        payload_size = 0;
++        const std::vector<query>    * queries      = nullptr;
+         std::promise<void>            completion;
+     };
+@@ -735,4 +747,6 @@
+     };
+
++    bool pipeline(const std::vector<query> & queries);
++
+     std::mutex graph_mutex;
+     std::unordered_map<uint32_t, std::unordered_set<uint64_t>> graph_uids;
+@@ -777,4 +791,49 @@
+ }
+
++void rpc_dispatcher::send_n(const std::vector<query> & queries) {
++    if (queries.empty()) {
++        return;
++    }
++    auto msg = std::make_shared<rpc_msg>();
++    msg->cmd     = queries[0].cmd;
++    msg->queries = &queries;
++    GGML_ASSERT(queue.push(msg));
++    msg->completion.get_future().wait();
++}
++
++// The server handles one request at a time and answers in order, so requests can be sent ahead.
++// It stops reading while its responses do not fit in the socket buffers. Both sides would block in
++// send if our requests did not fit either, so keep one of the two directions small.
++bool rpc_dispatcher::pipeline(const std::vector<query> & queries) {
++    // RDMA has its own flow control and little latency to hide
++    const size_t max_bytes = strcmp(sock->transport_name(), "TCP") == 0 ? 16 * 1024 : 0;
++    size_t in   = 0; // unanswered requests
++    size_t out  = 0; // and their responses
++    size_t sent = 0;
++    for (size_t i = 0; i < queries.size(); i++) {
++        while (sent < queries.size()) {
++            const query & q = queries[sent];
++            const size_t next_in  = in  + q.input_size  + sizeof(uint8_t) + sizeof(uint64_t);
++            const size_t next_out = out + q.output_size + sizeof(uint64_t);
++            if (sent > i && std::min(next_in, next_out) > max_bytes) {
++                break;
++            }
++            if (!send_rpc_cmd(sock, q.cmd, q.input.get(), q.input_size)) {
++                return false;
++            }
++            in  = next_in;
++            out = next_out;
++            sent++;
++        }
++        const query & q = queries[i];
++        if (!recv_msg(sock, q.output, q.output_size)) {
++            return false;
++        }
++        in  -= q.input_size  + sizeof(uint8_t) + sizeof(uint64_t);
++        out -= q.output_size + sizeof(uint64_t);
++    }
++    return true;
++}
++
+ ggml_backend_event_t rpc_dispatcher::event_new(ggml_backend_dev_t dev) {
+     rpc_event * ev = new rpc_event;
+@@ -871,5 +930,8 @@
+             const bool trace = rpc_log_debug_level() >= 3;
+             const auto t0 = std::chrono::steady_clock::now();
+-            if (msg_ptr->output) {
++            if (msg_ptr->queries) {
++                bool status = pipeline(*msg_ptr->queries);
++                RPC_STATUS_ASSERT(status);
++            } else if (msg_ptr->output) {
+                 bool status = send_rpc_cmd(sock, msg_ptr->cmd, msg_ptr->input.get(), msg_ptr->input_size, msg_ptr->output, msg_ptr->output_size);
+                 RPC_STATUS_ASSERT(status);
+@@ -1117,4 +1179,6 @@
+     // Bound the packed response allocated by the RPC server.
+     constexpr size_t max_batch_bytes = 4 * 1024 * 1024;
++    rpc_dispatcher * dispatcher = nullptr;
++    std::vector<rpc_dispatcher::query> reads;
+     for (size_t i = 0; i < n_tensors; ) {
+         const size_t width = sizes[i];
+@@ -1132,9 +1196,22 @@
+             ++end;
+         }
+-        // The public helper resolves each tensor's buffer, including views.
+-        // A singleton uses the normal scalar path.
+-        ggml_backend_tensor_get_2d(tensors[i], data[i], offsets[i], width, end - i, stride, width);
++        if (width) {
++            // All tensors share a buffer type and thus a server, but not always a buffer.
++            const ggml_tensor * base = tensors[i]->view_src ? tensors[i]->view_src : tensors[i];
++            dispatcher = ((ggml_backend_rpc_buffer_context *) base->buffer->context)->dispatcher.get();
++            const rpc_tensor wire = serialize_tensor(tensors[i]);
++            if (end - i == 1) {
++                auto request = std::make_shared<rpc_msg_get_tensor_req>(rpc_msg_get_tensor_req{ wire, offsets[i], width });
++                reads.push_back({ RPC_CMD_GET_TENSOR, request, sizeof(*request), data[i], width });
++            } else {
++                auto request = std::make_shared<rpc_msg_tensor_2d_req>(rpc_msg_tensor_2d_req{ wire, offsets[i], width, end - i, stride });
++                reads.push_back({ RPC_CMD_GET_TENSOR_2D, request, sizeof(*request), data[i], width*(end - i) });
++            }
++        }
+         i = end;
+     }
++    if (dispatcher) {
++        dispatcher->send_n(reads);
++    }
+ }
+
+@@ -1230,6 +1307,6 @@
+ }
+
+-static size_t ggml_backend_rpc_buffer_type_get_alloc_size(ggml_backend_buffer_type_t buft, const ggml_tensor * tensor) {
+-    // should we query the remote server for the actual size
++// should we query the remote server for the actual size
++static bool rpc_needs_alloc_size(const ggml_tensor * tensor) {
+     bool rpc_get = false;
+
+@@ -1241,6 +1318,9 @@
+     // ref: https://github.com/ggml-org/llama.cpp/pull/15966
+     rpc_get |= ggml_op_alloc_size_may_expand(tensor->op);
++    return rpc_get;
++}
+
+-    if (rpc_get) {
++static size_t ggml_backend_rpc_buffer_type_get_alloc_size(ggml_backend_buffer_type_t buft, const ggml_tensor * tensor) {
++    if (rpc_needs_alloc_size(tensor)) {
+         ggml_backend_rpc_buffer_type_context * buft_ctx = (ggml_backend_rpc_buffer_type_context *)buft->context;
+
+@@ -3043,6 +3123,51 @@
+ }
+
+-// ask the server about the whole graph in a single round trip, unless every node already has an answer
+-static void ggml_backend_rpc_device_supports_op_prefetch(ggml_backend_dev_t dev, const struct ggml_cgraph * graph) {
++static bool ggml_backend_rpc_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft);
++
++// True if op reads a KV cache or recurrent state stored outside this device, directly or through
++// other ops without weights. Views do not tie an op to the backend of its cache, so the scheduler can
++// give the attention of the previous machine's last layer to this device. The cache would then cross
++// the network for every token, with one more round trip for the result. It also makes llama.cpp turn
++// flash attention off for the whole model.
++static bool rpc_reads_remote_state(ggml_backend_dev_t dev, const ggml_tensor * op, int depth = 8) {
++    bool found = false;
++    for (int i = 0; i < GGML_MAX_SRC; i++) {
++        if (op->src[i] == nullptr) {
++            continue;
++        }
++        const ggml_tensor * src = op->src[i]->view_src ? op->src[i]->view_src : op->src[i];
++        if (src->buffer != nullptr) {
++            const auto usage = ggml_backend_buffer_get_usage(src->buffer);
++            // the scheduler follows the weights, except for the attention sinks
++            if (usage == GGML_BACKEND_BUFFER_USAGE_WEIGHTS && op->op != GGML_OP_FLASH_ATTN_EXT) {
++                return false;
++            }
++            // state buffers have no specific usage, unlike weights and compute buffers
++            found |= usage == GGML_BACKEND_BUFFER_USAGE_ANY &&
++                     !ggml_backend_rpc_device_supports_buft(dev, ggml_backend_buffer_get_type(src->buffer));
++        } else if (depth > 0) {
++            found = found || rpc_reads_remote_state(dev, src, depth - 1);
++        }
++    }
++    return found;
++}
++
++// answers that do not need the server
++static bool rpc_never_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
++    // an op that writes to a buffer of this device cannot run anywhere else
++    const ggml_tensor * dst = op->view_src ? op->view_src : op;
++    return rpc_op_has_client_pointers(op) || (dst->buffer == nullptr && rpc_reads_remote_state(dev, op));
++}
++
++static rpc_msg_supports_op_req rpc_supports_op_request(uint32_t device, const ggml_tensor * op, const rpc_dispatcher * dispatcher) {
++    rpc_msg_supports_op_req request = {};
++    request.device = device;
++    serialize_op(op, request.tensor, request.srcs, request.view_srcs, dispatcher);
++    return request;
++}
++
++// Ask the server for the supports_op and alloc_size answers that scheduling and allocating this graph
++// need, in two round trips. Layouts change with the batch size, so most new prompts need new answers.
++static void ggml_backend_rpc_device_prefetch(ggml_backend_dev_t dev, const struct ggml_cgraph * graph) {
+     ggml_backend_rpc_device_context * ctx = (ggml_backend_rpc_device_context *)dev->context;
+     auto dispatcher = get_dispatcher(ctx->endpoint);
+@@ -3051,24 +3176,55 @@
+     }
+
+-    std::vector<uint64_t> keys(graph->n_nodes);
+-    bool all_cached = true;
++    // one node per layout; views are not scheduled
++    std::unordered_map<uint64_t, const ggml_tensor *> nodes;
++    for (int i = 0; i < graph->n_nodes; i++) {
++        if (!ggml_op_is_empty(graph->nodes[i]->op)) {
++            nodes.emplace(op_layout_key(graph->nodes[i]), graph->nodes[i]);
++        }
++    }
++
++    // responses are written in place, so the vectors must not grow after this
++    std::vector<rpc_dispatcher::query> queries;
++    std::vector<uint64_t> keys;
++    std::vector<rpc_msg_supports_op_rsp> supported(nodes.size());
+     {
+         std::lock_guard<std::mutex> lock(ctx->supports_op_mutex);
+-        for (int i = 0; i < graph->n_nodes; i++) {
+-            keys[i] = op_layout_key(graph->nodes[i]);
+-            all_cached = all_cached && ctx->supports_op_cache.count(keys[i]) > 0;
++        for (const auto & [key, node] : nodes) {
++            if (ctx->supports_op_cache.count(key) == 0 && !rpc_never_supports_op(dev, node)) {
++                auto request = std::make_shared<rpc_msg_supports_op_req>(rpc_supports_op_request(ctx->device, node, dispatcher.get()));
++                queries.push_back({ RPC_CMD_SUPPORTS_OP, request, sizeof(*request), &supported[keys.size()], sizeof(supported[0]) });
++                keys.push_back(key);
++            }
+         }
+     }
+-    if (all_cached) {
+-        return;
+-    }
++    dispatcher->send_n(queries);
+
+-    rpc_writer writer = serialize_graph(ctx->device, graph, dispatcher.get());
+-    std::vector<uint8_t> response(graph->n_nodes);
+-    dispatcher->send(RPC_CMD_SUPPORTS_OP_BATCH, writer.data(), writer.size(), nullptr, 0, response.data(), response.size());
++    ggml_backend_rpc_buffer_type_context * buft_ctx =
++        (ggml_backend_rpc_buffer_type_context *)ggml_backend_rpc_device_get_buffer_type(dev)->context;
++    std::vector<rpc_msg_get_alloc_size_rsp> sizes(nodes.size());
++    {
++        std::scoped_lock lock(ctx->supports_op_mutex, buft_ctx->alloc_size_mutex);
++        for (size_t i = 0; i < keys.size(); i++) {
++            ctx->supports_op_cache[keys[i]] = supported[i].result != 0;
++        }
++        queries.clear();
++        keys.clear();
++        for (const auto & [key, node] : nodes) {
++            // backends are only asked for the size of ops that they support
++            auto it = ctx->supports_op_cache.find(key);
++            if (it != ctx->supports_op_cache.end() && it->second && rpc_needs_alloc_size(node) && buft_ctx->alloc_size_cache.count(key) == 0) {
++                auto request = std::make_shared<rpc_msg_get_alloc_size_req>();
++                request->device = ctx->device;
++                serialize_op(node, request->tensor, request->srcs, nullptr, dispatcher.get());
++                queries.push_back({ RPC_CMD_GET_ALLOC_SIZE, request, sizeof(*request), &sizes[keys.size()], sizeof(sizes[0]) });
++                keys.push_back(key);
++            }
++        }
++    }
++    dispatcher->send_n(queries);
+
+-    std::lock_guard<std::mutex> lock(ctx->supports_op_mutex);
+-    for (int i = 0; i < graph->n_nodes; i++) {
+-        ctx->supports_op_cache[keys[i]] = response[i] != 0;
++    std::lock_guard<std::mutex> lock(buft_ctx->alloc_size_mutex);
++    for (size_t i = 0; i < keys.size(); i++) {
++        buft_ctx->alloc_size_cache[keys[i]] = sizes[i].alloc_size;
+     }
+ }
+@@ -3076,5 +3232,5 @@
+ // cached answer if the layout was seen, else ask the server about this op
+ static bool ggml_backend_rpc_device_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
+-    if (rpc_op_has_client_pointers(op)) {
++    if (rpc_never_supports_op(dev, op)) {
+         return false;
+     }
+@@ -3093,7 +3249,5 @@
+         return false;
+     }
+-    rpc_msg_supports_op_req request = {};
+-    request.device = ctx->device;
+-    serialize_op(op, request.tensor, request.srcs, request.view_srcs, dispatcher.get());
++    const auto request = rpc_supports_op_request(ctx->device, op, dispatcher.get());
+     const bool result = dispatcher->call<RPC_CMD_SUPPORTS_OP>(request).result != 0;
+
+@@ -3105,5 +3259,5 @@
+ // called once per graph before scheduling; fetch everything we will need from the server
+ static void ggml_backend_rpc_device_graph_preprocess(ggml_backend_dev_t dev, const struct ggml_cgraph * graph) {
+-    ggml_backend_rpc_device_supports_op_prefetch(dev, graph);
++    ggml_backend_rpc_device_prefetch(dev, graph);
+ }
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2329,4 +2329,16 @@
+ }
+
++// let devices preprocess the graph (e.g. remote devices prefetch supports_op results)
++static void graph_preprocess(const std::vector<ggml_backend_ptr> & backends, ggml_cgraph * gf) {
++    for (auto & backend : backends) {
++        ggml_backend_dev_t dev = ggml_backend_get_device(backend.get());
++        ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
++        auto * graph_preprocess_fn = reg ? (ggml_backend_dev_graph_preprocess_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_graph_preprocess") : nullptr;
++        if (graph_preprocess_fn) {
++            graph_preprocess_fn(dev, gf);
++        }
++    }
++}
++
+ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+     if (mctx && !mctx->apply()) {
+@@ -2372,4 +2384,6 @@
+         }
+
++        graph_preprocess(backends, gf);
++
+         if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
+             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
+@@ -3622,13 +3636,5 @@
+     this->n_input_tensors = llama_graph_n_input_tensors(gf);
+
+-    // let devices preprocess the graph (e.g. remote devices prefetch supports_op results)
+-    for (auto & backend : backends) {
+-        ggml_backend_dev_t dev = ggml_backend_get_device(backend.get());
+-        ggml_backend_reg_t reg = dev ? ggml_backend_dev_backend_reg(dev) : nullptr;
+-        auto * graph_preprocess_fn = reg ? (ggml_backend_dev_graph_preprocess_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_graph_preprocess") : nullptr;
+-        if (graph_preprocess_fn) {
+-            graph_preprocess_fn(dev, gf);
+-        }
+-    }
++    graph_preprocess(backends, gf);
+
+     // initialize scheduler with the specified graph
